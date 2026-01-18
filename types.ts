@@ -1,0 +1,68 @@
+
+export enum AppStep {
+  START,
+  AUTH,
+  MAIN_MENU,
+  VEHICLE_DETAILS,
+  PERSONAL_DETAILS,
+  CONTACT_DETAILS,
+  PRIVACY_CONSENT,
+  DOC_UPLOAD_INSTRUCTIONS,
+  LICENSE_UPLOAD,
+  REGISTRATION_UPLOAD,
+  VERIFYING,
+  SUCCESS,
+  MISMATCH_REASON,
+  OFFLINE_INSTRUCTIONS,
+  VISITOR_SUBTYPE_CHOICE,
+  VISITOR_DETAILS,
+  VISITOR_PENDING_APPROVAL,
+  RESIDENT_EXPECTING_VISITOR_FORM
+}
+
+export enum PermitType {
+  ANNUAL = 'annual',
+  VISITOR = 'visitor'
+}
+
+export interface UserDetails {
+  firstName: string;
+  initial: string;
+  lastName: string;
+  streetAddress: string;
+  city: string;
+  province: string;
+  postalCode: string;
+  // Vehicle Details
+  licensePlate: string;
+  vehicleProvince: string;
+  make: string;
+  model: string;
+  colour: string;
+  // Contact Details
+  email: string;
+  phone?: string;
+}
+
+export interface VisitorDetails {
+  visitDate: string;
+  durationHours: number;
+  streetAddress: string;
+  licensePlate?: string;
+}
+
+export enum RegistrationMismatchReason {
+  EMPLOYER = 'Vehicle is registered to my employer',
+  BUSINESS = 'Vehicle is registered to my business',
+  FAMILY = 'Vehicle is registered to a family member',
+  PREVIOUS_ADDRESS = 'Vehicle is registered to a previous address',
+  OUT_OF_PROVINCE = 'Vehicle is registered out-of-province'
+}
+
+export enum LicenseMismatchReason {
+  RECENT_MOVE = 'I have recently moved within the past 90 Days',
+  NOT_UPDATED = "My driver's license has not been updated",
+  NAME_CHANGE = 'I have recently changed my name',
+  EXPIRED = "My driver's license is expired",
+  SUSPENDED = "My driver's license has been suspended"
+}

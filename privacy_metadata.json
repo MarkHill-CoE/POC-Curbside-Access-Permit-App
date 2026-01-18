@@ -1,0 +1,31 @@
+
+{
+  "notice_metadata": {
+    "version": "1.0.0",
+    "last_updated": "2024-05-20",
+    "jurisdiction": "Alberta (PIPA)",
+    "compliance_references": ["PIPA Section 13.1(1)", "PIPA Section 13.1(2)"]
+  },
+  "ui_component": {
+    "modal_title": "Your Privacy & Data Transfers",
+    "header_text": "To provide you with high-quality health tracking and reliable support, we occasionally work with trusted service providers outside of Canada.",
+    "body_text": "In compliance with Alberta’s Personal Information Protection Act (PIPA), we want to let you know how and where your information is handled.",
+    "transfer_details": [
+      {
+        "service_purpose": "Analytics & Performance Monitoring",
+        "service_provider_description": "We use advanced tools to understand how our app is used so we can improve your experience.",
+        "location": "United States (AWS US-East)",
+        "legal_notice": "While your data is in the U.S., it may be subject to the laws of that jurisdiction, including lawful access requests by government authorities."
+      },
+      {
+        "service_purpose": "Customer Support Chat",
+        "service_provider_description": "Our secure chat platform allows you to get help in real-time.",
+        "location": "Ireland",
+        "legal_notice": "Data handled in Ireland is protected under strict European data protection standards and local Irish laws."
+      }
+    ],
+    "footer_text": "By continuing to use this service, you acknowledge that your personal information may be processed in these locations for the purposes described above.",
+    "contact_title": "Privacy Officer",
+    "contact_instruction": "If you have questions about our service providers or how your data is protected abroad, please contact our Privacy Officer at privacy@calgaryhealthapp.example.ca."
+  }
+}

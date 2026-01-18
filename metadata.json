@@ -1,0 +1,7 @@
+{
+  "name": "Edmonton Residential Parking Permit App",
+  "description": "A mobile-first application for residents of Edmonton to apply for annual parking permits with same-day digital verification using AI-powered document analysis.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
