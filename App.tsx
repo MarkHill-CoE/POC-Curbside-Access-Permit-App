@@ -92,7 +92,6 @@ const App: React.FC = () => {
       gain.connect(audioCtx.destination);
       
       if (success) {
-        // Success: 880Hz (A5) - short pleasant beep
         osc.frequency.setValueAtTime(880, audioCtx.currentTime);
         gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
         gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
@@ -100,7 +99,6 @@ const App: React.FC = () => {
         osc.stop(audioCtx.currentTime + 0.2);
         if (navigator.vibrate) navigator.vibrate(200);
       } else {
-        // Error: 100Hz (Low Buzz) - long discordant sound
         osc.type = 'sawtooth';
         osc.frequency.setValueAtTime(100, audioCtx.currentTime);
         gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
@@ -154,11 +152,8 @@ const App: React.FC = () => {
   const checkPlate = (plate: string) => {
     const cleanPlate = plate.toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!cleanPlate) return;
-
-    // Check against session-approved permits AND mock database
     const inSession = approvedPermits.some(p => p.plate === cleanPlate);
     const inMock = MOCK_VALID_PLATES.includes(cleanPlate);
-    
     const isValid = inSession || inMock;
     setEnforcementResult(isValid);
     playFeedback(isValid);
@@ -204,17 +199,14 @@ const App: React.FC = () => {
 
   const addApprovedPermit = () => {
     if (!permitType) return;
-    
     let expiry = details.endDate || '';
     let duration = `${calculateTempDays()} Days`;
-    
     if (permitType === PermitType.ANNUAL) {
       const expDate = new Date();
       expDate.setFullYear(expDate.getFullYear() + 1);
       expiry = expDate.toISOString().split('T')[0];
       duration = "365 Days";
     }
-
     const newPermit: ApprovedPermit = {
       plate: details.licensePlate.toUpperCase(),
       postalCode: details.postalCode.toUpperCase(),
@@ -224,7 +216,6 @@ const App: React.FC = () => {
       referenceNo: `RPP-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
       issuedDate: new Date().toISOString().split('T')[0]
     };
-
     setApprovedPermits(prev => [...prev, newPermit]);
   };
 
@@ -252,7 +243,6 @@ const App: React.FC = () => {
     } else {
       setCommercialDetails(prev => ({ ...prev, streetAddress: val }));
     }
-
     if (val.length > 2) {
       const filtered = Object.keys(RESIDENT_LOOKUP).filter(addr => 
         addr.toLowerCase().includes(val.toLowerCase())
@@ -292,10 +282,8 @@ const App: React.FC = () => {
     const date = isVisitor ? visitorDetails.visitDate : commercialDetails.serviceDate;
     const hours = isVisitor ? visitorDetails.durationHours : commercialDetails.durationHours;
     const ref = `${type === 'visitor' ? 'VIS' : 'COM'}-${Math.floor(Math.random() * 99999)}`;
-
     const text = `Parking Permit Approved for ${plate}. Valid on ${date} for ${hours} hours. Reference: ${ref}`;
     const title = 'City of Edmonton - Curbside Access Permit';
-
     if (method === 'native' && navigator.share) {
       try {
         await navigator.share({ title, text, url: window.location.href });
@@ -304,7 +292,6 @@ const App: React.FC = () => {
         console.log('Native share failed, falling back to menu', err);
       }
     }
-
     if (method === 'email' || (method === 'native' && !navigator.share)) {
       window.location.href = `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(text)}`;
     } else if (method === 'sms') {
@@ -323,10 +310,8 @@ const App: React.FC = () => {
       const regPC = await extractPostalCode(regImg, 'Vehicle Registration');
       setVerificationStatus('Finalizing triple-match verification...');
       await new Promise(r => setTimeout(r, 800));
-
       const dlMatches = licensePC === formPC;
       const vrMatches = regPC === formPC;
-
       if (dlMatches && vrMatches) {
         addApprovedPermit();
         navigateTo(AppStep.SUCCESS);
@@ -371,31 +356,31 @@ const App: React.FC = () => {
     switch (step) {
       case AppStep.START:
         return (
-          <StepContainer title="Curbside Access" subtitle="Permit Portal" animationClass="animate-in fade-in duration-500 text-center">
-            <div className="grid gap-4 mt-8">
-              <Button onClick={() => { setPermitType(PermitType.ANNUAL); navigateTo(AppStep.AUTH); }} className="min-h-[120px] flex-col items-start p-6 text-left">
-                <span className="text-2xl font-black mb-1">Annual Pass</span>
-                <span className="text-blue-100 text-xs normal-case font-semibold tracking-normal">Annual residential parking permit (RPP) for residents.</span>
+          <StepContainer title="" subtitle="" animationClass="animate-in fade-in duration-500 text-center">
+            <div className="grid gap-3 mt-0">
+              <Button onClick={() => { setPermitType(PermitType.ANNUAL); navigateTo(AppStep.AUTH); }} className="min-h-[110px] flex-col items-start p-5 text-left">
+                <span className="text-xl font-black mb-1">Annual Pass</span>
+                <span className="text-blue-100 text-[0.65rem] normal-case font-semibold tracking-normal">Annual residential parking permit (RPP) for residents.</span>
               </Button>
-              <Button variant="secondary" onClick={() => { setPermitType(PermitType.TEMPORARY); navigateTo(AppStep.AUTH); }} className="min-h-[100px] flex-col items-start p-6 text-left border-slate-300">
-                <span className="text-2xl font-black mb-1 text-slate-900">Temporary Pass</span>
-                <span className="text-slate-600 text-xs normal-case font-semibold tracking-normal">Short-term permit for temporary residents (up to 90 days).</span>
+              <Button variant="secondary" onClick={() => { setPermitType(PermitType.TEMPORARY); navigateTo(AppStep.AUTH); }} className="min-h-[90px] flex-col items-start p-5 text-left border-slate-300">
+                <span className="text-xl font-black mb-1 text-slate-900">Temporary Pass</span>
+                <span className="text-slate-600 text-[0.65rem] normal-case font-semibold tracking-normal">Short-term permit for temporary residents (up to 90 days).</span>
               </Button>
-              <Button variant="secondary" onClick={() => { setPermitType(PermitType.STUDENT); navigateTo(AppStep.AUTH); }} className="min-h-[100px] flex-col items-start p-6 text-left border-slate-300">
-                <span className="text-2xl font-black mb-1 text-slate-900">Student Pass</span>
-                <span className="text-slate-600 text-xs normal-case font-semibold tracking-normal">For residents enrolled in educational institutions.</span>
+              <Button variant="secondary" onClick={() => { setPermitType(PermitType.STUDENT); navigateTo(AppStep.AUTH); }} className="min-h-[90px] flex-col items-start p-5 text-left border-slate-300">
+                <span className="text-xl font-black mb-1 text-slate-900">Student Pass</span>
+                <span className="text-slate-600 text-[0.65rem] normal-case font-semibold tracking-normal">For residents enrolled in educational institutions.</span>
               </Button>
-              <Button variant="secondary" onClick={() => { setPermitType(PermitType.VISITOR); navigateTo(AppStep.VISITOR_SUBTYPE_CHOICE); }} className="min-h-[100px] flex-col items-start p-6 text-left border-slate-300">
-                <span className="text-2xl font-black mb-1 text-slate-900">Visitor Permit</span>
-                <span className="text-slate-600 text-xs normal-case font-semibold tracking-normal">Temporary guest parking access for short visits.</span>
+              <Button variant="secondary" onClick={() => { setPermitType(PermitType.VISITOR); navigateTo(AppStep.VISITOR_SUBTYPE_CHOICE); }} className="min-h-[90px] flex-col items-start p-5 text-left border-slate-300">
+                <span className="text-xl font-black mb-1 text-slate-900">Visitor Permit</span>
+                <span className="text-slate-600 text-[0.65rem] normal-case font-semibold tracking-normal">Temporary guest parking access for short visits.</span>
               </Button>
-              <Button variant="secondary" onClick={() => { setPermitType(PermitType.COMMERCIAL); navigateTo(AppStep.COMMERCIAL_SUBTYPE_CHOICE); }} className="min-h-[100px] flex-col items-start p-6 text-left border-slate-300">
-                <span className="text-2xl font-black mb-1 text-slate-900">Commercial Permit</span>
-                <span className="text-slate-600 text-xs normal-case font-semibold tracking-normal">For Contractors, Plumbers, Electricians & Home Care.</span>
+              <Button variant="secondary" onClick={() => { setPermitType(PermitType.COMMERCIAL); navigateTo(AppStep.COMMERCIAL_SUBTYPE_CHOICE); }} className="min-h-[90px] flex-col items-start p-5 text-left border-slate-300">
+                <span className="text-xl font-black mb-1 text-slate-900">Commercial Permit</span>
+                <span className="text-slate-600 text-[0.65rem] normal-case font-semibold tracking-normal">For Contractors, Plumbers, Electricians & Home Care.</span>
               </Button>
             </div>
             
-            <div className="mt-12 text-center">
+            <div className="mt-8 text-center">
               <button 
                 onClick={() => navigateTo(AppStep.ENFORCEMENT_LOGIN)}
                 className="text-[0.65rem] font-black uppercase tracking-[0.2em] text-slate-400 hover:text-edmonton-blue transition-colors underline underline-offset-4"
@@ -438,12 +423,10 @@ const App: React.FC = () => {
                   </label>
                 </div>
               )}
-              
               <div className="relative py-4 text-center">
                 <div className="absolute inset-0 flex items-center"><div className="w-full border-t-2 border-slate-200"></div></div>
                 <span className="relative px-3 bg-[#f2f2f2] text-slate-400 font-black text-xs uppercase tracking-[0.3em]">OR</span>
               </div>
-
               <div className="space-y-4">
                 <InputField 
                   label="Manual Plate Entry" 
@@ -472,14 +455,12 @@ const App: React.FC = () => {
                   <svg width="100" height="100" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                 )}
               </div>
-              
               <div className="space-y-2">
                 <h2 className="text-6xl font-black text-white uppercase tracking-tighter">
                   {enforcementResult ? 'Valid' : 'Invalid'}
                 </h2>
                 <p className="text-white/80 font-black text-2xl uppercase tracking-[0.2em]">{enforcementPlate}</p>
               </div>
-
               <div className="pt-12">
                 <Button 
                   variant="secondary" 
@@ -539,7 +520,6 @@ const App: React.FC = () => {
                 </div>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="9 18 15 12 9 6"></polyline></svg>
               </Button>
-              
               <Button 
                 variant="secondary" 
                 onClick={() => navigateTo(AppStep.ACTIVE_PERMITS)}
@@ -551,7 +531,6 @@ const App: React.FC = () => {
                 </div>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
               </Button>
-
               <Button variant="secondary" className="min-h-[100px] flex-row justify-between text-slate-900 border-slate-300">
                 <div className="text-left">
                   <h3 className="font-black text-lg uppercase tracking-tight">Edit Profile</h3>
@@ -684,7 +663,6 @@ const App: React.FC = () => {
                   onChange={e => setDetails({...details, endDate: e.target.value})} 
                 />
               </div>
-              
               <div className={`p-6 rounded-[2rem] border-2 transition-all ${isInvalid ? 'bg-red-50 border-red-200' : 'bg-[#005596]/5 border-[#005596]/20'}`}>
                 <div className="flex justify-between items-center">
                   <div>
@@ -706,7 +684,6 @@ const App: React.FC = () => {
                   </p>
                 )}
               </div>
-
               <Button onClick={() => navigateTo(AppStep.VEHICLE_DETAILS)} disabled={isInvalid}>
                 Continue to Vehicle Details
               </Button>
@@ -945,7 +922,6 @@ const App: React.FC = () => {
           <StepContainer title="Permit Details" subtitle="Enter visit and vehicle information.">
             <div className="space-y-4">
               <InputField label="Visitor License Plate" placeholder="ABC-1234" value={visitorDetails.licensePlate} onChange={e => setVisitorDetails({...visitorDetails, licensePlate: e.target.value})} />
-              
               <div className="relative">
                 <InputField 
                   label="Street Address" 
@@ -968,13 +944,11 @@ const App: React.FC = () => {
                   </div>
                 )}
               </div>
-
               <div className="grid grid-cols-2 gap-4">
                 <InputField label="City" disabled value={visitorDetails.city || 'Edmonton'} />
                 <InputField label="Province" disabled value={visitorDetails.province || 'Alberta'} />
               </div>
               <InputField label="Postal Code" value={visitorDetails.postalCode} onChange={e => setVisitorDetails({...visitorDetails, postalCode: e.target.value})} placeholder="T5J 2R7" />
-              
               <div className="pt-4">
                 <Button onClick={() => navigateTo(AppStep.VISITOR_SHARE)}>Approve & Activate</Button>
               </div>
@@ -1008,7 +982,6 @@ const App: React.FC = () => {
             <div className="space-y-4">
               <InputField label="Service Company Name" placeholder="e.g. Reliable Plumbers" value={commercialDetails.companyName} onChange={e => setCommercialDetails({...commercialDetails, companyName: e.target.value})} />
               <InputField label="Vehicle Plate" placeholder="C-998877" value={commercialDetails.licensePlate} onChange={e => setCommercialDetails({...commercialDetails, licensePlate: e.target.value})} />
-              
               <div className="relative">
                 <InputField 
                   label="Service Address" 
@@ -1031,13 +1004,11 @@ const App: React.FC = () => {
                   </div>
                 )}
               </div>
-
               <div className="grid grid-cols-2 gap-4">
                 <InputField label="City" disabled value={commercialDetails.city || 'Edmonton'} />
                 <InputField label="Province" disabled value={commercialDetails.province || 'Alberta'} />
               </div>
               <InputField label="Postal Code" value={commercialDetails.postalCode} onChange={e => setCommercialDetails({...commercialDetails, postalCode: e.target.value})} placeholder="T5J 2R7" />
-
               <div className="pt-4">
                 <Button onClick={() => navigateTo(AppStep.COMMERCIAL_SHARE)}>Activate Commercial Permit</Button>
               </div>
@@ -1057,12 +1028,8 @@ const App: React.FC = () => {
                 <p className="text-slate-500 font-bold uppercase text-[0.6rem] tracking-[0.2em]">Active for {visitorDetails.durationHours} Hours</p>
                 <p className="text-slate-900 font-black text-lg mt-2">{visitorDetails.licensePlate}</p>
               </div>
-              
               <div className="space-y-3 pt-2">
-                <Button onClick={() => {
-                  window.print();
-                  handleShare('visitor', 'native');
-                }} className="gap-3">
+                <Button onClick={() => { window.print(); handleShare('visitor', 'native'); }} className="gap-3">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
                   PRINT & SHARE WITH VISITOR
                 </Button>
@@ -1094,12 +1061,8 @@ const App: React.FC = () => {
                 <p className="text-slate-500 font-bold uppercase text-[0.6rem] tracking-[0.2em]">Active for {commercialDetails.durationHours} Hours</p>
                 <p className="text-slate-900 font-black text-lg mt-2">{commercialDetails.licensePlate}</p>
               </div>
-              
               <div className="space-y-3 pt-2">
-                <Button onClick={() => {
-                  window.print();
-                  handleShare('commercial', 'native');
-                }} className="gap-3">
+                <Button onClick={() => { window.print(); handleShare('commercial', 'native'); }} className="gap-3">
                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
                   PRINT & SHARE WITH PROVIDER
                 </Button>
@@ -1132,11 +1095,9 @@ const App: React.FC = () => {
         showHome={step !== AppStep.START}
         onHome={() => setShowExitConfirm(true)}
       />
-      
-      <main className="max-w-xl mx-auto px-5 pt-8">
+      <main className={`max-w-xl mx-auto px-5 ${step === AppStep.START ? 'pt-4' : 'pt-8'}`}>
         {renderStep()}
       </main>
-
       {showExitConfirm && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-end sm:items-center justify-center p-4">
           <div className="bg-white w-full max-w-sm rounded-[32px] p-8 shadow-2xl animate-in fade-in zoom-in slide-in-from-bottom-10 duration-300">

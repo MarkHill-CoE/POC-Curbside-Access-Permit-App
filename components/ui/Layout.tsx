@@ -8,10 +8,12 @@ export const StepContainer: React.FC<{
   animationClass?: string;
 }> = ({ title, subtitle, children, animationClass = "animate-in slide-in-from-right duration-300" }) => (
   <section className={`space-y-6 ${animationClass}`}>
-    <div className="mb-6">
-      <h2 className="text-2xl font-black text-[#005596] leading-tight">{title}</h2>
-      {subtitle && <p className="text-black text-sm font-semibold opacity-70 mt-1">{subtitle}</p>}
-    </div>
+    {title && (
+      <div className="mb-6">
+        <h2 className="text-2xl font-black text-[#005596] leading-tight">{title}</h2>
+        {subtitle && <p className="text-black text-sm font-semibold opacity-70 mt-1">{subtitle}</p>}
+      </div>
+    )}
     {children}
   </section>
 );
