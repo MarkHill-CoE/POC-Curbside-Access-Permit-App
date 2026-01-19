@@ -1,7 +1,10 @@
+
 export enum AppStep {
   START,
   AUTH,
   MAIN_MENU,
+  TEMPORARY_DATES,
+  STUDENT_INFO,
   VEHICLE_DETAILS,
   PERSONAL_DETAILS,
   CONTACT_DETAILS,
@@ -28,6 +31,8 @@ export enum AppStep {
 
 export enum PermitType {
   ANNUAL = 'annual',
+  TEMPORARY = 'temporary',
+  STUDENT = 'student',
   VISITOR = 'visitor',
   COMMERCIAL = 'commercial'
 }
@@ -49,6 +54,14 @@ export interface UserDetails {
   // Contact Details
   email: string;
   phone?: string;
+  // Temporary & Student Specific
+  startDate?: string;
+  endDate?: string;
+  // Student Specific
+  institutionName?: string;
+  studentNumber?: string;
+  department?: string;
+  programName?: string;
 }
 
 export interface VisitorDetails {
