@@ -58,3 +58,49 @@ export async function extractPostalCode(base64Image: string, documentType: 'Driv
   }
   return null;
 }
+
+export async function extractLicensePlate(base64Image: string): Promise<string | null> {
+  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+  
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-3-pro-preview",
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: 'image/jpeg',
+              data: base64Image.split(',')[1] || base64Image,
+            },
+          },
+          {
+            text: "Identify the vehicle license plate number from this image. Return only the alphanumeric plate number in JSON format."
+          }
+        ]
+      },
+      config: {
+        temperature: 0,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            plate: {
+              type: Type.STRING,
+              description: "The extracted plate number",
+              nullable: true
+            }
+          },
+          required: ["plate"]
+        }
+      }
+    });
+
+    const text = response.text;
+    if (!text) return null;
+    const result = JSON.parse(text);
+    return result.plate ? result.plate.toUpperCase().replace(/[^A-Z0-9]/g, '') : null;
+  } catch (error) {
+    console.error("Plate OCR Error:", error);
+    return null;
+  }
+}

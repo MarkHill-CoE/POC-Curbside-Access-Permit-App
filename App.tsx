@@ -2,17 +2,23 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { AppStep, PermitType, UserDetails, VisitorDetails, CommercialDetails, RegistrationMismatchReason, LicenseMismatchReason, ApprovedPermit } from './types';
 import Header from './components/Header';
-import { extractPostalCode } from './services/geminiService';
+import { extractPostalCode, extractLicensePlate } from './services/geminiService';
 import { Button, InputField, RadioOption } from './components/ui/Controls';
 import { StepContainer, InfoCard } from './components/ui/Layout';
 
 const ALBERTA_POSTAL = /^T[0-9][A-Z] ?[0-9][A-Z][0-9]$/i;
 const ANNUAL_FEE = 120.00;
 
+// Mock database for enforcement simulation
+const MOCK_VALID_PLATES = ['EDM-1122', 'YYC-9988', 'ABC-1234', 'PERMIT-1'];
+
+// Added missing RESIDENT_LOOKUP constant for address suggestions
 const RESIDENT_LOOKUP: Record<string, { city: string, province: string, postalCode: string }> = {
-  "123 Jasper Ave": { city: "Edmonton", province: "Alberta", postalCode: "T5J 2R7" },
-  "456 Whyte Ave": { city: "Edmonton", province: "Alberta", postalCode: "T6E 1A2" },
-  "789 High St": { city: "Edmonton", province: "Alberta", postalCode: "T5K 1X1" }
+  '10111 104 St NW': { city: 'Edmonton', province: 'Alberta', postalCode: 'T5J 1A1' },
+  '10235 101 St NW': { city: 'Edmonton', province: 'Alberta', postalCode: 'T5J 3G1' },
+  '10025 Jasper Ave': { city: 'Edmonton', province: 'Alberta', postalCode: 'T5J 1S6' },
+  '10423 101 St NW': { city: 'Edmonton', province: 'Alberta', postalCode: 'T5H 0E7' },
+  '11211 142 St NW': { city: 'Edmonton', province: 'Alberta', postalCode: 'T5M 4A1' }
 };
 
 const App: React.FC = () => {
@@ -65,10 +71,48 @@ const App: React.FC = () => {
   const [verificationStatus, setVerificationStatus] = useState<string>('');
   const [mismatchTarget, setMismatchTarget] = useState<'license' | 'registration' | null>(null);
   const [selectedReason, setSelectedReason] = useState<string>('');
+  
+  // Enforcement State
+  const [enforcementPlate, setEnforcementPlate] = useState('');
+  const [enforcementResult, setEnforcementResult] = useState<boolean | null>(null);
+  const [isScanningPlate, setIsScanningPlate] = useState(false);
 
   // Autocomplete state
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
+
+  // Audio Feedback Logic
+  const playFeedback = (success: boolean) => {
+    try {
+      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      
+      if (success) {
+        // Success: 880Hz (A5) - short pleasant beep
+        osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.2);
+        if (navigator.vibrate) navigator.vibrate(200);
+      } else {
+        // Error: 100Hz (Low Buzz) - long discordant sound
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(100, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.5);
+        if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+      }
+    } catch (e) {
+      console.error("Audio feedback failed:", e);
+    }
+  };
 
   const navigateTo = (newStep: AppStep) => {
     setErrors({});
@@ -103,6 +147,43 @@ const App: React.FC = () => {
     setRegImg(null);
     setMismatchTarget(null);
     setSelectedReason('');
+    setEnforcementResult(null);
+    setEnforcementPlate('');
+  };
+
+  const checkPlate = (plate: string) => {
+    const cleanPlate = plate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!cleanPlate) return;
+
+    // Check against session-approved permits AND mock database
+    const inSession = approvedPermits.some(p => p.plate === cleanPlate);
+    const inMock = MOCK_VALID_PLATES.includes(cleanPlate);
+    
+    const isValid = inSession || inMock;
+    setEnforcementResult(isValid);
+    playFeedback(isValid);
+    navigateTo(AppStep.ENFORCEMENT_RESULT);
+  };
+
+  const handleEnforcementScan = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setIsScanningPlate(true);
+      setVerificationStatus('Scanning Vehicle Plate...');
+      const reader = new FileReader();
+      reader.onloadend = async () => {
+        const base64 = reader.result as string;
+        const plate = await extractLicensePlate(base64);
+        setIsScanningPlate(false);
+        if (plate) {
+          setEnforcementPlate(plate);
+          checkPlate(plate);
+        } else {
+          setErrors({ enforcement: 'Could not identify plate. Please enter manually.' });
+        }
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const calculateTempDays = () => {
@@ -139,7 +220,9 @@ const App: React.FC = () => {
       postalCode: details.postalCode.toUpperCase(),
       type: permitType,
       duration,
-      expiry
+      expiry,
+      referenceNo: `RPP-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+      issuedDate: new Date().toISOString().split('T')[0]
     };
 
     setApprovedPermits(prev => [...prev, newPermit]);
@@ -299,7 +382,7 @@ const App: React.FC = () => {
                 <span className="text-slate-600 text-xs normal-case font-semibold tracking-normal">Short-term permit for temporary residents (up to 90 days).</span>
               </Button>
               <Button variant="secondary" onClick={() => { setPermitType(PermitType.STUDENT); navigateTo(AppStep.AUTH); }} className="min-h-[100px] flex-col items-start p-6 text-left border-slate-300">
-                <span className="text-2xl font-black mb-1 text-slate-900">Student Permit</span>
+                <span className="text-2xl font-black mb-1 text-slate-900">Student Pass</span>
                 <span className="text-slate-600 text-xs normal-case font-semibold tracking-normal">For residents enrolled in educational institutions.</span>
               </Button>
               <Button variant="secondary" onClick={() => { setPermitType(PermitType.VISITOR); navigateTo(AppStep.VISITOR_SUBTYPE_CHOICE); }} className="min-h-[100px] flex-col items-start p-6 text-left border-slate-300">
@@ -311,7 +394,107 @@ const App: React.FC = () => {
                 <span className="text-slate-600 text-xs normal-case font-semibold tracking-normal">For Contractors, Plumbers, Electricians & Home Care.</span>
               </Button>
             </div>
+            
+            <div className="mt-12 text-center">
+              <button 
+                onClick={() => navigateTo(AppStep.ENFORCEMENT_LOGIN)}
+                className="text-[0.65rem] font-black uppercase tracking-[0.2em] text-slate-400 hover:text-edmonton-blue transition-colors underline underline-offset-4"
+              >
+                Officer Access Mode
+              </button>
+            </div>
           </StepContainer>
+        );
+
+      case AppStep.ENFORCEMENT_LOGIN:
+        return (
+          <StepContainer title="Officer Terminal" subtitle="Secure authentication required for enforcement activities.">
+            <div className="space-y-4">
+              <InputField label="Badge ID" placeholder="EPD-0000" />
+              <InputField label="Access Pin" type="password" placeholder="••••" />
+              <Button onClick={() => navigateTo(AppStep.ENFORCEMENT_DASHBOARD)}>Verify Credentials</Button>
+              <Button variant="ghost" onClick={performReset}>Cancel Access</Button>
+            </div>
+          </StepContainer>
+        );
+
+      case AppStep.ENFORCEMENT_DASHBOARD:
+        return (
+          <StepContainer title="Plate Verification" subtitle="Scan a vehicle plate or enter it manually for verification.">
+            <div className="space-y-6">
+              {isScanningPlate ? (
+                <div className="flex flex-col items-center py-12">
+                   <div className="w-16 h-16 border-4 border-slate-200 border-t-edmonton-blue rounded-full animate-spin"></div>
+                   <p className="mt-4 font-black uppercase text-[0.65rem] tracking-widest text-edmonton-blue">{verificationStatus}</p>
+                </div>
+              ) : (
+                <div className="grid gap-4">
+                  <label className="block">
+                    <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handleEnforcementScan} />
+                    <Button as="span" className="min-h-[120px] flex-col gap-2 cursor-pointer bg-edmonton-blue">
+                      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                      Scan License Plate
+                    </Button>
+                  </label>
+                </div>
+              )}
+              
+              <div className="relative py-4 text-center">
+                <div className="absolute inset-0 flex items-center"><div className="w-full border-t-2 border-slate-200"></div></div>
+                <span className="relative px-3 bg-[#f2f2f2] text-slate-400 font-black text-xs uppercase tracking-[0.3em]">OR</span>
+              </div>
+
+              <div className="space-y-4">
+                <InputField 
+                  label="Manual Plate Entry" 
+                  placeholder="e.g. ABC1234" 
+                  value={enforcementPlate} 
+                  onChange={e => setEnforcementPlate(e.target.value.toUpperCase())}
+                  error={errors.enforcement}
+                />
+                <Button variant="secondary" className="border-slate-300 text-slate-900" onClick={() => checkPlate(enforcementPlate)} disabled={!enforcementPlate}>
+                  Lookup Manually
+                </Button>
+              </div>
+            </div>
+          </StepContainer>
+        );
+
+      case AppStep.ENFORCEMENT_RESULT:
+        return (
+          <div className="fixed inset-0 z-[1000] flex flex-col items-center justify-center animate-in fade-in duration-300">
+            <div className={`absolute inset-0 ${enforcementResult ? 'bg-edmonton-green' : 'bg-red-600'}`}></div>
+            <div className="relative z-10 text-center px-10 space-y-12">
+              <div className="w-48 h-48 bg-white/20 rounded-full flex items-center justify-center mx-auto shadow-2xl backdrop-blur-md border-4 border-white/30">
+                {enforcementResult ? (
+                  <svg width="100" height="100" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                ) : (
+                  <svg width="100" height="100" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                )}
+              </div>
+              
+              <div className="space-y-2">
+                <h2 className="text-6xl font-black text-white uppercase tracking-tighter">
+                  {enforcementResult ? 'Valid' : 'Invalid'}
+                </h2>
+                <p className="text-white/80 font-black text-2xl uppercase tracking-[0.2em]">{enforcementPlate}</p>
+              </div>
+
+              <div className="pt-12">
+                <Button 
+                  variant="secondary" 
+                  className="bg-white text-slate-900 border-none shadow-2xl min-h-[72px] text-lg"
+                  onClick={() => {
+                    setEnforcementPlate('');
+                    setEnforcementResult(null);
+                    navigateTo(AppStep.ENFORCEMENT_DASHBOARD);
+                  }}
+                >
+                  Dismiss & Reset
+                </Button>
+              </div>
+            </div>
+          </div>
         );
 
       case AppStep.AUTH:
@@ -338,7 +521,7 @@ const App: React.FC = () => {
         );
 
       case AppStep.MAIN_MENU:
-        const currentTypeName = permitType === PermitType.ANNUAL ? 'annual' : permitType === PermitType.STUDENT ? 'student' : 'temporary';
+        const currentTypeName = permitType === PermitType.ANNUAL ? 'annual' : permitType === PermitType.STUDENT ? 'student pass' : 'temporary';
         return (
           <StepContainer title="Welcome back" subtitle="What would you like to do today?">
             <div className="grid gap-4">
@@ -352,7 +535,7 @@ const App: React.FC = () => {
               >
                 <div className="text-left">
                   <h3 className="font-black text-lg uppercase tracking-tight">Apply for Pass</h3>
-                  <p className="text-blue-100 text-[0.65rem] normal-case font-semibold">Start a new {currentTypeName} permit application</p>
+                  <p className="text-blue-100 text-[0.65rem] normal-case font-semibold">Start a new {currentTypeName} application</p>
                 </div>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="9 18 15 12 9 6"></polyline></svg>
               </Button>
@@ -363,8 +546,8 @@ const App: React.FC = () => {
                 className="min-h-[100px] flex-row justify-between text-slate-900 border-slate-300"
               >
                 <div className="text-left">
-                  <h3 className="font-black text-lg uppercase tracking-tight text-edmonton-blue">Active Permits</h3>
-                  <p className="text-slate-500 text-[0.65rem] normal-case font-semibold">View all verified and approved permits</p>
+                  <h3 className="font-black text-lg uppercase tracking-tight text-edmonton-blue">My Active Permits</h3>
+                  <p className="text-slate-500 text-[0.65rem] normal-case font-semibold">View verified permits linked to your profile</p>
                 </div>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
               </Button>
@@ -374,7 +557,7 @@ const App: React.FC = () => {
                   <h3 className="font-black text-lg uppercase tracking-tight">Edit Profile</h3>
                   <p className="text-slate-500 text-[0.65rem] normal-case font-semibold">Update your account and contact details</p>
                 </div>
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
               </Button>
             </div>
           </StepContainer>
@@ -382,49 +565,56 @@ const App: React.FC = () => {
 
       case AppStep.ACTIVE_PERMITS:
         return (
-          <StepContainer title="Active Permits" subtitle="Registered permits for your household.">
+          <StepContainer title="Your Permit Profile" subtitle="All active permits linked to this account.">
             {approvedPermits.length === 0 ? (
               <div className="text-center py-12">
                 <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4 text-slate-400">
                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                 </div>
-                <p className="font-bold text-slate-500">No active permits found.</p>
+                <p className="font-bold text-slate-500">No active permits in your profile.</p>
                 <Button variant="ghost" onClick={() => navigateTo(AppStep.START)} className="mt-2 underline">Apply Now</Button>
               </div>
             ) : (
-              <div className="bg-white rounded-[2rem] border-2 border-slate-200 overflow-hidden shadow-sm">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[600px]">
-                    <thead>
-                      <tr className="bg-edmonton-blue text-white uppercase text-[0.6rem] font-black tracking-widest">
-                        <th className="p-4 border-b border-white/10">Licence Plate</th>
-                        <th className="p-4 border-b border-white/10">Postal</th>
-                        <th className="p-4 border-b border-white/10">Pass Type</th>
-                        <th className="p-4 border-b border-white/10">Duration</th>
-                        <th className="p-4 border-b border-white/10 text-right">Expiry Date</th>
-                      </tr>
-                    </thead>
-                    <tbody className="text-[0.75rem] font-bold text-slate-700">
-                      {approvedPermits.map((permit, idx) => (
-                        <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
-                          <td className="p-4 border-b border-slate-100 font-black text-slate-900">{permit.plate}</td>
-                          <td className="p-4 border-b border-slate-100">{permit.postalCode}</td>
-                          <td className="p-4 border-b border-slate-100">
-                            <span className={`px-2 py-1 rounded-full text-[0.6rem] uppercase ${
-                              permit.type === PermitType.ANNUAL ? 'bg-green-100 text-green-700' :
-                              permit.type === PermitType.STUDENT ? 'bg-amber-100 text-amber-700' :
-                              'bg-blue-100 text-blue-700'
-                            }`}>
-                              {permit.type}
-                            </span>
-                          </td>
-                          <td className="p-4 border-b border-slate-100">{permit.duration}</td>
-                          <td className="p-4 border-b border-slate-100 text-right text-[#78be20]">{permit.expiry}</td>
+              <div className="space-y-4">
+                <div className="bg-white rounded-[2rem] border-2 border-slate-200 overflow-hidden shadow-sm">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse min-w-[700px]">
+                      <thead>
+                        <tr className="bg-edmonton-blue text-white uppercase text-[0.6rem] font-black tracking-widest">
+                          <th className="p-4 border-b border-white/10">Reference #</th>
+                          <th className="p-4 border-b border-white/10">Licence Plate</th>
+                          <th className="p-4 border-b border-white/10">Postal</th>
+                          <th className="p-4 border-b border-white/10">Pass Type</th>
+                          <th className="p-4 border-b border-white/10">Duration</th>
+                          <th className="p-4 border-b border-white/10 text-right">Expiry Date</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="text-[0.75rem] font-bold text-slate-700">
+                        {approvedPermits.map((permit, idx) => (
+                          <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50 hover:bg-blue-50/50 transition-colors'}>
+                            <td className="p-4 border-b border-slate-100 font-mono text-[0.65rem] text-slate-400">{permit.referenceNo}</td>
+                            <td className="p-4 border-b border-slate-100 font-black text-slate-900">{permit.plate}</td>
+                            <td className="p-4 border-b border-slate-100">{permit.postalCode}</td>
+                            <td className="p-4 border-b border-slate-100">
+                              <span className={`px-2 py-1 rounded-full text-[0.6rem] uppercase ${
+                                permit.type === PermitType.ANNUAL ? 'bg-green-100 text-green-700' :
+                                permit.type === PermitType.STUDENT ? 'bg-amber-100 text-amber-700' :
+                                'bg-blue-100 text-blue-700'
+                              }`}>
+                                {permit.type === PermitType.STUDENT ? 'Student Pass' : permit.type}
+                              </span>
+                            </td>
+                            <td className="p-4 border-b border-slate-100">{permit.duration}</td>
+                            <td className="p-4 border-b border-slate-100 text-right text-[#78be20]">{permit.expiry}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
+                <p className="text-[0.65rem] text-slate-400 italic px-4 font-semibold text-center leading-tight">
+                  Note: Only verified permits issued through this account profile are displayed above.
+                </p>
               </div>
             )}
             <div className="pt-6">
@@ -435,7 +625,7 @@ const App: React.FC = () => {
 
       case AppStep.STUDENT_INFO:
         return (
-          <StepContainer title="Student Status" subtitle="Enter details about your educational institution.">
+          <StepContainer title="Student Pass Status" subtitle="Enter details about your educational institution.">
             <div className="space-y-4">
               <InputField 
                 label="Educational Institution Name" 
@@ -695,7 +885,7 @@ const App: React.FC = () => {
         );
 
       case AppStep.SUCCESS:
-        const finalPassName = permitType === PermitType.ANNUAL ? 'Annual' : permitType === PermitType.STUDENT ? 'Student' : 'Temporary';
+        const finalPassName = permitType === PermitType.ANNUAL ? 'Annual' : permitType === PermitType.STUDENT ? 'Student Pass' : 'Temporary';
         const finalFee = getProratedFee();
         return (
           <StepContainer title={`${finalPassName} Approved`} subtitle={`Active ${finalPassName} Parking Pass`}>
@@ -721,7 +911,7 @@ const App: React.FC = () => {
                   </div>
                 )}
                 <p className="text-slate-700 font-bold text-sm leading-relaxed">
-                  Your {finalPassName.toLowerCase()} residential parking pass is now active. 
+                  Your {finalPassName.toLowerCase()} is now active and stored in your profile. 
                   An email confirmation and an invoice for <strong>${finalFee.toFixed(2)}</strong> will be sent shortly.
                 </p>
               </div>
@@ -869,9 +1059,12 @@ const App: React.FC = () => {
               </div>
               
               <div className="space-y-3 pt-2">
-                <Button onClick={() => handleShare('visitor', 'native')} className="gap-3">
+                <Button onClick={() => {
+                  window.print();
+                  handleShare('visitor', 'native');
+                }} className="gap-3">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-                  Share with Visitor
+                  PRINT & SHARE WITH VISITOR
                 </Button>
                 <div className="grid grid-cols-2 gap-3">
                   <Button variant="secondary" onClick={() => handleShare('visitor', 'email')} className="gap-2 text-slate-900 border-slate-300">
@@ -903,9 +1096,12 @@ const App: React.FC = () => {
               </div>
               
               <div className="space-y-3 pt-2">
-                <Button onClick={() => handleShare('commercial', 'native')} className="gap-3">
+                <Button onClick={() => {
+                  window.print();
+                  handleShare('commercial', 'native');
+                }} className="gap-3">
                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-                  Share with Provider
+                  PRINT & SHARE WITH PROVIDER
                 </Button>
                 <div className="grid grid-cols-2 gap-3">
                   <Button variant="secondary" onClick={() => handleShare('commercial', 'email')} className="gap-2 text-slate-900 border-slate-300">
@@ -931,7 +1127,7 @@ const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#f2f2f2] text-slate-900 font-sans pb-12 overflow-y-auto">
       <Header 
-        showBack={step !== AppStep.START && step !== AppStep.SUCCESS && step !== AppStep.OFFLINE_INSTRUCTIONS} 
+        showBack={step !== AppStep.START && step !== AppStep.SUCCESS && step !== AppStep.OFFLINE_INSTRUCTIONS && step !== AppStep.ENFORCEMENT_RESULT} 
         onBack={handleBack}
         showHome={step !== AppStep.START}
         onHome={() => setShowExitConfirm(true)}

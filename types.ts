@@ -27,7 +27,11 @@ export enum AppStep {
   COMMERCIAL_DETAILS,
   COMMERCIAL_PENDING_APPROVAL,
   RESIDENT_EXPECTING_COMMERCIAL_FORM,
-  COMMERCIAL_SHARE
+  COMMERCIAL_SHARE,
+  // Enforcement Steps
+  ENFORCEMENT_LOGIN,
+  ENFORCEMENT_DASHBOARD,
+  ENFORCEMENT_RESULT
 }
 
 export enum PermitType {
@@ -44,6 +48,8 @@ export interface ApprovedPermit {
   type: PermitType;
   duration: string;
   expiry: string;
+  referenceNo: string;
+  issuedDate: string;
 }
 
 export interface UserDetails {
