@@ -1,6 +1,6 @@
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { AppStep, PermitType, UserDetails, VisitorDetails, CommercialDetails, RegistrationMismatchReason, LicenseMismatchReason } from './types';
+import { AppStep, PermitType, UserDetails, VisitorDetails, CommercialDetails, RegistrationMismatchReason, LicenseMismatchReason, ApprovedPermit } from './types';
 import Header from './components/Header';
 import { extractPostalCode } from './services/geminiService';
 import { Button, InputField, RadioOption } from './components/ui/Controls';
@@ -20,6 +20,7 @@ const App: React.FC = () => {
   const [history, setHistory] = useState<AppStep[]>([]);
   const [permitType, setPermitType] = useState<PermitType | null>(null);
   const [authRedirectTarget, setAuthRedirectTarget] = useState<AppStep>(AppStep.MAIN_MENU);
+  const [approvedPermits, setApprovedPermits] = useState<ApprovedPermit[]>([]);
   
   const [details, setDetails] = useState<UserDetails>({
     firstName: '', initial: '', lastName: '', streetAddress: '', city: 'Edmonton',
@@ -118,6 +119,30 @@ const App: React.FC = () => {
     const days = calculateTempDays();
     if (days <= 0) return 0;
     return (days / 365) * ANNUAL_FEE;
+  };
+
+  const addApprovedPermit = () => {
+    if (!permitType) return;
+    
+    let expiry = details.endDate || '';
+    let duration = `${calculateTempDays()} Days`;
+    
+    if (permitType === PermitType.ANNUAL) {
+      const expDate = new Date();
+      expDate.setFullYear(expDate.getFullYear() + 1);
+      expiry = expDate.toISOString().split('T')[0];
+      duration = "365 Days";
+    }
+
+    const newPermit: ApprovedPermit = {
+      plate: details.licensePlate.toUpperCase(),
+      postalCode: details.postalCode.toUpperCase(),
+      type: permitType,
+      duration,
+      expiry
+    };
+
+    setApprovedPermits(prev => [...prev, newPermit]);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, type: 'license' | 'registration') => {
@@ -220,6 +245,7 @@ const App: React.FC = () => {
       const vrMatches = regPC === formPC;
 
       if (dlMatches && vrMatches) {
+        addApprovedPermit();
         navigateTo(AppStep.SUCCESS);
       } else if (!vrMatches) {
         setMismatchTarget('registration');
@@ -234,7 +260,7 @@ const App: React.FC = () => {
     } finally {
       setIsVerifying(false);
     }
-  }, [licenseImg, regImg, details.postalCode]);
+  }, [licenseImg, regImg, details.postalCode, permitType]);
 
   useEffect(() => {
     if (step === AppStep.VERIFYING) verifyDocuments();
@@ -304,8 +330,8 @@ const App: React.FC = () => {
                 <div className="absolute inset-0 flex items-center"><div className="w-full border-t-2 border-slate-200"></div></div>
                 <span className="relative px-3 bg-[#f2f2f2] text-slate-500 font-black text-xs uppercase tracking-widest">or</span>
               </div>
-              <InputField label="Email Address" type="email" placeholder="email@example.com" />
-              <InputField label="Password" type="password" placeholder="••••••••" />
+              <input type="email" placeholder="email@example.com" className="w-full p-4 rounded-xl border-2 border-slate-300 focus:border-[#005596] outline-none font-bold placeholder:text-slate-400" />
+              <input type="password" placeholder="••••••••" className="w-full p-4 rounded-xl border-2 border-slate-300 focus:border-[#005596] outline-none font-bold placeholder:text-slate-400" />
               <Button onClick={() => navigateTo(authRedirectTarget)}>Sign In</Button>
             </div>
           </StepContainer>
@@ -330,13 +356,79 @@ const App: React.FC = () => {
                 </div>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="9 18 15 12 9 6"></polyline></svg>
               </Button>
-              <Button variant="secondary" className="min-h-[100px] flex-row justify-between text-slate-900">
+              
+              <Button 
+                variant="secondary" 
+                onClick={() => navigateTo(AppStep.ACTIVE_PERMITS)}
+                className="min-h-[100px] flex-row justify-between text-slate-900 border-slate-300"
+              >
+                <div className="text-left">
+                  <h3 className="font-black text-lg uppercase tracking-tight text-edmonton-blue">Active Permits</h3>
+                  <p className="text-slate-500 text-[0.65rem] normal-case font-semibold">View all verified and approved permits</p>
+                </div>
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              </Button>
+
+              <Button variant="secondary" className="min-h-[100px] flex-row justify-between text-slate-900 border-slate-300">
                 <div className="text-left">
                   <h3 className="font-black text-lg uppercase tracking-tight">Edit Profile</h3>
                   <p className="text-slate-500 text-[0.65rem] normal-case font-semibold">Update your account and contact details</p>
                 </div>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="9 18 15 12 9 6"></polyline></svg>
               </Button>
+            </div>
+          </StepContainer>
+        );
+
+      case AppStep.ACTIVE_PERMITS:
+        return (
+          <StepContainer title="Active Permits" subtitle="Registered permits for your household.">
+            {approvedPermits.length === 0 ? (
+              <div className="text-center py-12">
+                <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4 text-slate-400">
+                   <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                </div>
+                <p className="font-bold text-slate-500">No active permits found.</p>
+                <Button variant="ghost" onClick={() => navigateTo(AppStep.START)} className="mt-2 underline">Apply Now</Button>
+              </div>
+            ) : (
+              <div className="bg-white rounded-[2rem] border-2 border-slate-200 overflow-hidden shadow-sm">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[600px]">
+                    <thead>
+                      <tr className="bg-edmonton-blue text-white uppercase text-[0.6rem] font-black tracking-widest">
+                        <th className="p-4 border-b border-white/10">Licence Plate</th>
+                        <th className="p-4 border-b border-white/10">Postal</th>
+                        <th className="p-4 border-b border-white/10">Pass Type</th>
+                        <th className="p-4 border-b border-white/10">Duration</th>
+                        <th className="p-4 border-b border-white/10 text-right">Expiry Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="text-[0.75rem] font-bold text-slate-700">
+                      {approvedPermits.map((permit, idx) => (
+                        <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
+                          <td className="p-4 border-b border-slate-100 font-black text-slate-900">{permit.plate}</td>
+                          <td className="p-4 border-b border-slate-100">{permit.postalCode}</td>
+                          <td className="p-4 border-b border-slate-100">
+                            <span className={`px-2 py-1 rounded-full text-[0.6rem] uppercase ${
+                              permit.type === PermitType.ANNUAL ? 'bg-green-100 text-green-700' :
+                              permit.type === PermitType.STUDENT ? 'bg-amber-100 text-amber-700' :
+                              'bg-blue-100 text-blue-700'
+                            }`}>
+                              {permit.type}
+                            </span>
+                          </td>
+                          <td className="p-4 border-b border-slate-100">{permit.duration}</td>
+                          <td className="p-4 border-b border-slate-100 text-right text-[#78be20]">{permit.expiry}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+            <div className="pt-6">
+              <Button onClick={() => navigateTo(AppStep.MAIN_MENU)} variant="secondary" className="border-slate-300 text-slate-900">Return to Menu</Button>
             </div>
           </StepContainer>
         );
@@ -383,9 +475,10 @@ const App: React.FC = () => {
       case AppStep.TEMPORARY_DATES:
         const days = calculateTempDays();
         const fee = getProratedFee();
-        const isInvalid = days <= 0 || days > 90;
+        const maxDays = permitType === PermitType.STUDENT ? 365 : 90;
+        const isInvalid = days <= 0 || days > maxDays;
         return (
-          <StepContainer title="Select Duration" subtitle={`${permitType === PermitType.STUDENT ? 'Student' : 'Temporary'} passes are valid for a maximum of 90 days.`}>
+          <StepContainer title="Select Duration" subtitle={`${permitType === PermitType.STUDENT ? 'Student' : 'Temporary'} passes are valid for a maximum of ${maxDays} days.`}>
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <InputField 
@@ -417,9 +510,9 @@ const App: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                {days > 90 && (
+                {days > maxDays && (
                   <p className="mt-4 text-xs font-bold text-red-600 uppercase tracking-tight">
-                    Maximum duration exceeded (Max 90 Days)
+                    Maximum duration exceeded (Max {maxDays} Days)
                   </p>
                 )}
               </div>
@@ -475,7 +568,7 @@ const App: React.FC = () => {
             <div className="space-y-4 pt-4">
               <p className="text-sm font-black text-[#005596] uppercase tracking-widest text-center">Will you apply digitally now or in person?</p>
               <Button onClick={() => navigateTo(AppStep.DOC_UPLOAD_INSTRUCTIONS)}>Apply Digitally Online</Button>
-              <Button variant="secondary" onClick={() => navigateTo(AppStep.OFFLINE_INSTRUCTIONS)} className="text-slate-900">Apply In-Person</Button>
+              <Button variant="secondary" onClick={() => navigateTo(AppStep.OFFLINE_INSTRUCTIONS)} className="text-slate-900 border-slate-300">Apply In-Person</Button>
             </div>
           </StepContainer>
         );
@@ -592,8 +685,11 @@ const App: React.FC = () => {
               )}
             </div>
             <div className="pt-6 space-y-3">
-              <Button onClick={() => navigateTo(AppStep.SUCCESS)} disabled={!selectedReason}>Submit Explanation</Button>
-              <Button variant="secondary" onClick={handleBack} className="text-slate-900">Retry Photography</Button>
+              <Button onClick={() => {
+                addApprovedPermit();
+                navigateTo(AppStep.SUCCESS);
+              }} disabled={!selectedReason}>Submit Explanation</Button>
+              <Button variant="secondary" onClick={handleBack} className="text-slate-900 border-slate-300">Retry Photography</Button>
             </div>
           </StepContainer>
         );
@@ -629,7 +725,7 @@ const App: React.FC = () => {
                   An email confirmation and an invoice for <strong>${finalFee.toFixed(2)}</strong> will be sent shortly.
                 </p>
               </div>
-              <Button onClick={performReset}>Return to Portal</Button>
+              <Button onClick={() => navigateTo(AppStep.MAIN_MENU)}>Return to Portal</Button>
             </div>
           </StepContainer>
         );
@@ -778,11 +874,11 @@ const App: React.FC = () => {
                   Share with Visitor
                 </Button>
                 <div className="grid grid-cols-2 gap-3">
-                  <Button variant="secondary" onClick={() => handleShare('visitor', 'email')} className="gap-2 text-slate-900">
+                  <Button variant="secondary" onClick={() => handleShare('visitor', 'email')} className="gap-2 text-slate-900 border-slate-300">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
                     Email
                   </Button>
-                  <Button variant="secondary" onClick={() => handleShare('visitor', 'sms')} className="gap-2 text-slate-900">
+                  <Button variant="secondary" onClick={() => handleShare('visitor', 'sms')} className="gap-2 text-slate-900 border-slate-300">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                     SMS
                   </Button>
@@ -812,11 +908,11 @@ const App: React.FC = () => {
                   Share with Provider
                 </Button>
                 <div className="grid grid-cols-2 gap-3">
-                  <Button variant="secondary" onClick={() => handleShare('commercial', 'email')} className="gap-2 text-slate-900">
+                  <Button variant="secondary" onClick={() => handleShare('commercial', 'email')} className="gap-2 text-slate-900 border-slate-300">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
                     Email
                   </Button>
-                  <Button variant="secondary" onClick={() => handleShare('commercial', 'sms')} className="gap-2 text-slate-900">
+                  <Button variant="secondary" onClick={() => handleShare('commercial', 'sms')} className="gap-2 text-slate-900 border-slate-300">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                     SMS
                   </Button>
@@ -852,7 +948,7 @@ const App: React.FC = () => {
             <p className="text-slate-500 font-semibold mb-8 leading-relaxed">Your progress will be lost. Are you sure you want to return to the main menu?</p>
             <div className="flex flex-col gap-3">
               <Button variant="danger" onClick={performReset}>Yes, Exit</Button>
-              <Button variant="secondary" onClick={() => setShowExitConfirm(false)} className="text-slate-900">Stay Here</Button>
+              <Button variant="secondary" onClick={() => setShowExitConfirm(false)} className="text-slate-900 border-slate-300">Stay Here</Button>
             </div>
           </div>
         </div>

@@ -16,6 +16,7 @@ export enum AppStep {
   SUCCESS,
   MISMATCH_REASON,
   OFFLINE_INSTRUCTIONS,
+  ACTIVE_PERMITS,
   VISITOR_SUBTYPE_CHOICE,
   VISITOR_DETAILS,
   VISITOR_PENDING_APPROVAL,
@@ -35,6 +36,14 @@ export enum PermitType {
   STUDENT = 'student',
   VISITOR = 'visitor',
   COMMERCIAL = 'commercial'
+}
+
+export interface ApprovedPermit {
+  plate: string;
+  postalCode: string;
+  type: PermitType;
+  duration: string;
+  expiry: string;
 }
 
 export interface UserDetails {
