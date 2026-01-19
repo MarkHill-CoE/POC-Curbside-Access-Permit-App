@@ -1,4 +1,3 @@
-
 export enum AppStep {
   START,
   AUTH,
@@ -17,12 +16,20 @@ export enum AppStep {
   VISITOR_SUBTYPE_CHOICE,
   VISITOR_DETAILS,
   VISITOR_PENDING_APPROVAL,
-  RESIDENT_EXPECTING_VISITOR_FORM
+  RESIDENT_EXPECTING_VISITOR_FORM,
+  VISITOR_SHARE,
+  // Commercial Permit Steps
+  COMMERCIAL_SUBTYPE_CHOICE,
+  COMMERCIAL_DETAILS,
+  COMMERCIAL_PENDING_APPROVAL,
+  RESIDENT_EXPECTING_COMMERCIAL_FORM,
+  COMMERCIAL_SHARE
 }
 
 export enum PermitType {
   ANNUAL = 'annual',
-  VISITOR = 'visitor'
+  VISITOR = 'visitor',
+  COMMERCIAL = 'commercial'
 }
 
 export interface UserDetails {
@@ -48,7 +55,15 @@ export interface VisitorDetails {
   visitDate: string;
   durationHours: number;
   streetAddress: string;
-  licensePlate?: string;
+  licensePlate: string;
+}
+
+export interface CommercialDetails {
+  serviceDate: string;
+  durationHours: number;
+  streetAddress: string;
+  companyName?: string;
+  licensePlate: string;
 }
 
 export enum RegistrationMismatchReason {

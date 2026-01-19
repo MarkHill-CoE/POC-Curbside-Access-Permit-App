@@ -22,8 +22,8 @@ const Header: React.FC<HeaderProps> = ({ onBack, onHome, showBack, showHome }) =
           </button>
         )}
         <div className="flex flex-col ml-1">
-          <span className="font-bold text-lg leading-tight tracking-tight">Edmonton</span>
-          <span className="text-[10px] uppercase tracking-widest font-semibold opacity-90">Residential Parking</span>
+          <span className="font-bold text-lg leading-tight tracking-tight">Curbside Access</span>
+          <span className="text-[10px] uppercase tracking-widest font-semibold opacity-90">Permit Portal</span>
         </div>
       </div>
       

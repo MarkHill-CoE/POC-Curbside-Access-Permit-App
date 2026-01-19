@@ -1,7 +1,7 @@
 
 import { GoogleGenAI, Type } from "@google/genai";
 
-const RETRY_COUNT = 2;
+const RETRY_COUNT = 1;
 
 export async function extractPostalCode(base64Image: string, documentType: 'Driver\'s License' | 'Vehicle Registration'): Promise<string | null> {
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
@@ -20,19 +20,19 @@ export async function extractPostalCode(base64Image: string, documentType: 'Driv
               },
             },
             {
-              text: `Extract the primary alphanumeric postal code from this ${documentType} image. Return the postal code in JSON format. If not found, return null.`
+              text: `You are an OCR expert. Extract the Canadian postal code (Format: A1B 2C3) from this ${documentType}. This is an Alberta-issued document. Return only the alphanumeric characters of the postal code in JSON format. If no postal code is visible, return null.`
             }
           ]
         },
         config: {
-          temperature: 0.1,
+          temperature: 0, // Deterministic
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
             properties: {
               postalCode: {
                 type: Type.STRING,
-                description: "The extracted postal code, or 'null' if not found",
+                description: "The extracted postal code (e.g., T5J2R7)",
                 nullable: true
               }
             },
@@ -42,16 +42,18 @@ export async function extractPostalCode(base64Image: string, documentType: 'Driv
       });
 
       const text = response.text;
-      if (!text) throw new Error("Empty response from model");
+      if (!text) throw new Error("Empty response");
       
       const result = JSON.parse(text);
-      return result.postalCode && result.postalCode !== "null" ? result.postalCode.toUpperCase().replace(/\s/g, '') : null;
+      if (!result.postalCode || result.postalCode === "null") return null;
+      
+      // Clean up string: uppercase, remove spaces/dashes
+      return result.postalCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
     } catch (error) {
-      console.error(`Attempt ${attempts + 1} failed for ${documentType}:`, error);
+      console.error(`OCR Error ${documentType} (Attempt ${attempts}):`, error);
       attempts++;
       if (attempts > RETRY_COUNT) break;
-      // Exponential backoff
-      await new Promise(r => setTimeout(r, 1000 * attempts));
+      await new Promise(r => setTimeout(r, 1000));
     }
   }
   return null;

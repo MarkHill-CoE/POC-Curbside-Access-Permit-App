@@ -1,16 +1,20 @@
 
 import React from 'react';
 
-interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+// Modified ButtonProps to support the 'as' prop for polymorphic rendering and changed target element type to HTMLElement
+interface ButtonProps extends React.ButtonHTMLAttributes<HTMLElement> {
   variant?: 'primary' | 'secondary' | 'success' | 'danger' | 'ghost';
   fullWidth?: boolean;
+  as?: React.ElementType;
 }
 
+// Added support for the 'as' prop to enable rendering as a span (used in file input labels)
 export const Button: React.FC<ButtonProps> = ({ 
   children, 
   variant = 'primary', 
   fullWidth = true, 
   className = '', 
+  as: Component = 'button',
   ...props 
 }) => {
   const baseStyles = "min-h-[56px] px-6 py-3 rounded-xl font-black uppercase tracking-widest text-sm transition-all active:scale-[0.98] focus:ring-4 outline-none flex items-center justify-center gap-2";
@@ -23,13 +27,16 @@ export const Button: React.FC<ButtonProps> = ({
     ghost: "bg-transparent text-[#005596] focus:ring-blue-100 min-h-0 py-2 px-0"
   };
 
+  const combinedClassName = `${baseStyles} ${variants[variant]} ${fullWidth ? 'w-full' : ''} ${className} ${props.disabled ? 'opacity-50 cursor-not-allowed grayscale' : ''}`;
+
+  // Cast to any to allow spreading of polymorphic props safely in this context
   return (
-    <button 
-      className={`${baseStyles} ${variants[variant]} ${fullWidth ? 'w-full' : ''} ${className} ${props.disabled ? 'opacity-50 cursor-not-allowed grayscale' : ''}`}
-      {...props}
+    <Component 
+      className={combinedClassName}
+      {...(props as any)}
     >
       {children}
-    </button>
+    </Component>
   );
 };
 
@@ -41,10 +48,16 @@ interface InputFieldProps extends React.InputHTMLAttributes<HTMLInputElement> {
 
 export const InputField: React.FC<InputFieldProps> = ({ label, error, subLabel, className = '', ...props }) => (
   <div className={`space-y-1 ${className}`}>
-    <label htmlFor={props.id} className="block text-[0.625rem] font-black uppercase tracking-widest ml-1 text-slate-700">
-      {label}{props.required && '*'}
-    </label>
-    {subLabel && <p className="text-[0.65rem] font-semibold text-slate-500 ml-1 mb-1">{subLabel}</p>}
+    <div className="flex justify-between items-baseline flex-wrap gap-x-2 px-1">
+      <label htmlFor={props.id} className="block text-[0.625rem] font-black uppercase tracking-widest text-slate-700">
+        {label}{props.required && '*'}
+      </label>
+      {subLabel && (
+        <span className="text-[0.625rem] font-bold text-slate-400 uppercase tracking-tight">
+          {subLabel}
+        </span>
+      )}
+    </div>
     <input
       {...props}
       className={`w-full p-4 rounded-xl border-2 transition-all outline-none font-bold placeholder:text-slate-400 ${

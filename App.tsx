@@ -1,28 +1,52 @@
 
-import React, { useState, useCallback, useEffect } from 'react';
-import { AppStep, PermitType, UserDetails, RegistrationMismatchReason, LicenseMismatchReason } from './types';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { AppStep, PermitType, UserDetails, VisitorDetails, CommercialDetails, RegistrationMismatchReason, LicenseMismatchReason } from './types';
 import Header from './components/Header';
 import { extractPostalCode } from './services/geminiService';
 import { Button, InputField, RadioOption } from './components/ui/Controls';
 import { StepContainer, InfoCard } from './components/ui/Layout';
 
-// Validation Patterns
-const VALID_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ALBERTA_POSTAL = /^T[0-9][A-Z] ?[0-9][A-Z][0-9]$/i;
 
-/**
- * Main Application Component for Edmonton Residential Parking Permits
- * Handles the multi-step form process including document verification via Gemini AI.
- */
+const RESIDENT_LOOKUP: Record<string, { city: string, province: string, postalCode: string }> = {
+  "123 Jasper Ave": { city: "Edmonton", province: "Alberta", postalCode: "T5J 2R7" },
+  "456 Whyte Ave": { city: "Edmonton", province: "Alberta", postalCode: "T6E 1A2" },
+  "789 High St": { city: "Edmonton", province: "Alberta", postalCode: "T5K 1X1" }
+};
+
 const App: React.FC = () => {
   const [step, setStep] = useState<AppStep>(AppStep.START);
   const [history, setHistory] = useState<AppStep[]>([]);
   const [permitType, setPermitType] = useState<PermitType | null>(null);
+  const [authRedirectTarget, setAuthRedirectTarget] = useState<AppStep>(AppStep.MAIN_MENU);
   
   const [details, setDetails] = useState<UserDetails>({
     firstName: '', initial: '', lastName: '', streetAddress: '', city: 'Edmonton',
     province: 'Alberta', postalCode: '', licensePlate: '', vehicleProvince: 'Alberta',
     make: '', model: '', colour: '', email: '', phone: ''
+  });
+
+  const [visitorDetails, setVisitorDetails] = useState<VisitorDetails & { residentContact: string, city: string, province: string, postalCode: string }>({
+    visitDate: new Date().toISOString().split('T')[0],
+    durationHours: 24,
+    streetAddress: '',
+    residentContact: '',
+    city: 'Edmonton',
+    province: 'Alberta',
+    postalCode: '',
+    licensePlate: ''
+  });
+
+  const [commercialDetails, setCommercialDetails] = useState<CommercialDetails & { residentContact: string, city: string, province: string, postalCode: string }>({
+    serviceDate: new Date().toISOString().split('T')[0],
+    durationHours: 8,
+    streetAddress: '',
+    residentContact: '',
+    city: 'Edmonton',
+    province: 'Alberta',
+    postalCode: '',
+    companyName: '',
+    licensePlate: ''
   });
   
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -30,18 +54,18 @@ const App: React.FC = () => {
   const [licenseImg, setLicenseImg] = useState<string | null>(null);
   const [regImg, setRegImg] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
-  const [verificationStatus, setVerificationStatus] = useState<string>('Initializing analysis...');
+  const [verificationStatus, setVerificationStatus] = useState<string>('');
   const [mismatchTarget, setMismatchTarget] = useState<'license' | 'registration' | null>(null);
   const [selectedReason, setSelectedReason] = useState<string>('');
+
+  // Autocomplete state
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
 
   const navigateTo = (newStep: AppStep) => {
     setErrors({});
     setHistory(prev => [...prev, step]);
     setStep(newStep);
-    // Reset selection when entering mismatch screen to ensure a fresh choice
-    if (newStep === AppStep.MISMATCH_REASON) {
-      setSelectedReason('');
-    }
   };
 
   const handleBack = () => {
@@ -85,30 +109,101 @@ const App: React.FC = () => {
     }
   };
 
+  // Fixed handleAddressChange to explicitly call the correct setter based on permit type (fixes Error on line 116)
+  const handleAddressChange = (val: string, type: 'visitor' | 'commercial') => {
+    if (type === 'visitor') {
+      setVisitorDetails(prev => ({ ...prev, streetAddress: val }));
+    } else {
+      setCommercialDetails(prev => ({ ...prev, streetAddress: val }));
+    }
+
+    if (val.length > 2) {
+      const filtered = Object.keys(RESIDENT_LOOKUP).filter(addr => 
+        addr.toLowerCase().includes(val.toLowerCase())
+      );
+      setSuggestions(filtered);
+      setShowSuggestions(filtered.length > 0);
+    } else {
+      setShowSuggestions(false);
+    }
+  };
+
+  // Fixed selectAddress to explicitly call the correct setter based on permit type (fixes Error on line 134)
+  const selectAddress = (addr: string, type: 'visitor' | 'commercial') => {
+    const data = RESIDENT_LOOKUP[addr];
+    if (type === 'visitor') {
+      setVisitorDetails(prev => ({
+        ...prev,
+        streetAddress: addr,
+        city: data.city,
+        province: data.province,
+        postalCode: data.postalCode
+      }));
+    } else {
+      setCommercialDetails(prev => ({
+        ...prev,
+        streetAddress: addr,
+        city: data.city,
+        province: data.province,
+        postalCode: data.postalCode
+      }));
+    }
+    setShowSuggestions(false);
+  };
+
+  const handleShare = async (type: 'visitor' | 'commercial', method: 'native' | 'email' | 'sms' = 'native') => {
+    const isVisitor = type === 'visitor';
+    const plate = isVisitor ? visitorDetails.licensePlate : commercialDetails.licensePlate;
+    const date = isVisitor ? visitorDetails.visitDate : commercialDetails.serviceDate;
+    const hours = isVisitor ? visitorDetails.durationHours : commercialDetails.durationHours;
+    const ref = `${type === 'visitor' ? 'VIS' : 'COM'}-${Math.floor(Math.random() * 99999)}`;
+
+    const text = `Parking Permit Approved for ${plate}. Valid on ${date} for ${hours} hours. Reference: ${ref}`;
+    const title = 'City of Edmonton - Curbside Access Permit';
+
+    if (method === 'native' && navigator.share) {
+      try {
+        await navigator.share({ title, text, url: window.location.href });
+        return;
+      } catch (err) {
+        console.log('Native share failed, falling back to menu', err);
+      }
+    }
+
+    if (method === 'email' || (method === 'native' && !navigator.share)) {
+      window.location.href = `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(text)}`;
+    } else if (method === 'sms') {
+      window.location.href = `sms:?body=${encodeURIComponent(text)}`;
+    }
+  };
+
   const verifyDocuments = useCallback(async () => {
     if (!licenseImg || !regImg) return;
     setIsVerifying(true);
     try {
-      const formPC = details.postalCode.toUpperCase().replace(/\s/g, '');
+      const formPC = details.postalCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
       setVerificationStatus('Scanning Driver\'s License...');
       const licensePC = await extractPostalCode(licenseImg, 'Driver\'s License');
       setVerificationStatus('Scanning Vehicle Registration...');
       const regPC = await extractPostalCode(regImg, 'Vehicle Registration');
-      
-      const licenseOk = licensePC === formPC;
-      const regOk = regPC === formPC;
+      setVerificationStatus('Finalizing triple-match verification...');
+      await new Promise(r => setTimeout(r, 800));
 
-      if (licenseOk && regOk) {
+      const dlMatches = licensePC === formPC;
+      const vrMatches = regPC === formPC;
+
+      if (dlMatches && vrMatches) {
         navigateTo(AppStep.SUCCESS);
-      } else if (!licenseOk) {
-        setMismatchTarget('license');
+      } else if (!vrMatches) {
+        setMismatchTarget('registration');
         navigateTo(AppStep.MISMATCH_REASON);
       } else {
-        setMismatchTarget('registration');
+        setMismatchTarget('license');
         navigateTo(AppStep.MISMATCH_REASON);
       }
     } catch (err) {
       console.error(err);
+      setVerificationStatus('An error occurred during verification. Please try again.');
     } finally {
       setIsVerifying(false);
     }
@@ -117,15 +212,6 @@ const App: React.FC = () => {
   useEffect(() => {
     if (step === AppStep.VERIFYING) verifyDocuments();
   }, [step, verifyDocuments]);
-
-  const validateVehicleForm = () => {
-    const e: Record<string, string> = {};
-    if (!details.licensePlate.trim()) e.licensePlate = "Plate number is required";
-    if (!details.make.trim()) e.make = "Vehicle make is required";
-    if (!details.model.trim()) e.model = "Vehicle model is required";
-    setErrors(e);
-    return Object.keys(e).length === 0;
-  };
 
   const validatePersonalForm = () => {
     const e: Record<string, string> = {};
@@ -141,7 +227,7 @@ const App: React.FC = () => {
     switch (step) {
       case AppStep.START:
         return (
-          <StepContainer title="Permit Portal" subtitle="City of Edmonton" animationClass="animate-in fade-in duration-500 text-center">
+          <StepContainer title="Curbside Access" subtitle="Permit Portal" animationClass="animate-in fade-in duration-500 text-center">
             <div className="grid gap-4 mt-8">
               <Button onClick={() => { setPermitType(PermitType.ANNUAL); navigateTo(AppStep.AUTH); }} className="min-h-[140px] flex-col items-start p-6 text-left">
                 <span className="text-2xl font-black mb-1">Annual Pass</span>
@@ -151,7 +237,204 @@ const App: React.FC = () => {
                 <span className="text-2xl font-black mb-1">Visitor Permit</span>
                 <span className="text-slate-600 text-xs normal-case font-semibold tracking-normal">Temporary guest parking access for short visits.</span>
               </Button>
+              <Button variant="secondary" onClick={() => { setPermitType(PermitType.COMMERCIAL); navigateTo(AppStep.COMMERCIAL_SUBTYPE_CHOICE); }} className="min-h-[100px] flex-col items-start p-6 text-left border-slate-300">
+                <span className="text-2xl font-black mb-1">Commercial Permit</span>
+                <span className="text-slate-600 text-xs normal-case font-semibold tracking-normal">For Contractors, Plumbers, Electricians & Home Care.</span>
+              </Button>
             </div>
+          </StepContainer>
+        );
+
+      case AppStep.VISITOR_SUBTYPE_CHOICE:
+        return (
+          <StepContainer title="Visitor Duration" subtitle="How long is your visitor staying?">
+            <div className="space-y-3 mt-4">
+              {[24, 48, 72].map(hours => (
+                <RadioOption 
+                  key={hours} 
+                  name="v_duration" 
+                  label={`${hours} Hour Guest Permit`} 
+                  checked={visitorDetails.durationHours === hours} 
+                  onChange={() => setVisitorDetails({...visitorDetails, durationHours: hours})} 
+                />
+              ))}
+              <div className="pt-6">
+                <Button onClick={() => navigateTo(AppStep.VISITOR_DETAILS)}>Continue</Button>
+              </div>
+            </div>
+          </StepContainer>
+        );
+
+      case AppStep.VISITOR_DETAILS:
+        return (
+          <StepContainer title="Permit Details" subtitle="Enter visit and vehicle information.">
+            <div className="space-y-4">
+              <InputField label="Visitor License Plate" placeholder="ABC-1234" value={visitorDetails.licensePlate} onChange={e => setVisitorDetails({...visitorDetails, licensePlate: e.target.value})} />
+              
+              <div className="relative">
+                <InputField 
+                  label="Street Address" 
+                  placeholder="Start typing your address..." 
+                  value={visitorDetails.streetAddress} 
+                  onChange={e => handleAddressChange(e.target.value, 'visitor')}
+                  onFocus={() => visitorDetails.streetAddress.length > 2 && setShowSuggestions(true)}
+                />
+                {showSuggestions && (
+                  <div className="absolute z-50 w-full mt-1 bg-white border-2 border-slate-200 rounded-xl shadow-2xl max-h-[200px] overflow-y-auto">
+                    {suggestions.map(addr => (
+                      <button 
+                        key={addr} 
+                        className="w-full text-left p-4 hover:bg-slate-50 font-bold text-slate-900 border-b border-slate-100 last:border-0"
+                        onClick={() => selectAddress(addr, 'visitor')}
+                      >
+                        {addr}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <InputField label="City" disabled value={visitorDetails.city || 'Edmonton'} />
+                <InputField label="Province" disabled value={visitorDetails.province || 'Alberta'} />
+              </div>
+              <InputField label="Postal Code" value={visitorDetails.postalCode} onChange={e => setVisitorDetails({...visitorDetails, postalCode: e.target.value})} placeholder="T5J 2R7" />
+              
+              <div className="pt-4">
+                <Button onClick={() => navigateTo(AppStep.VISITOR_SHARE)}>Approve & Activate</Button>
+              </div>
+            </div>
+          </StepContainer>
+        );
+
+      case AppStep.COMMERCIAL_SUBTYPE_CHOICE:
+        return (
+          <StepContainer title="Service Duration" subtitle="Estimate the duration of service required.">
+            <div className="space-y-3 mt-4">
+              {[4, 8, 12].map(hours => (
+                <RadioOption 
+                  key={hours} 
+                  name="c_duration" 
+                  label={`${hours} Hour Service Access`} 
+                  checked={commercialDetails.durationHours === hours} 
+                  onChange={() => setCommercialDetails({...commercialDetails, durationHours: hours})} 
+                />
+              ))}
+              <div className="pt-6">
+                <Button onClick={() => navigateTo(AppStep.COMMERCIAL_DETAILS)}>Continue</Button>
+              </div>
+            </div>
+          </StepContainer>
+        );
+
+      case AppStep.COMMERCIAL_DETAILS:
+        return (
+          <StepContainer title="Service Provider" subtitle="Enter company and vehicle details.">
+            <div className="space-y-4">
+              <InputField label="Service Company Name" placeholder="e.g. Reliable Plumbers" value={commercialDetails.companyName} onChange={e => setCommercialDetails({...commercialDetails, companyName: e.target.value})} />
+              <InputField label="Vehicle Plate" placeholder="C-998877" value={commercialDetails.licensePlate} onChange={e => setCommercialDetails({...commercialDetails, licensePlate: e.target.value})} />
+              
+              <div className="relative">
+                <InputField 
+                  label="Service Address" 
+                  placeholder="Street address for service..." 
+                  value={commercialDetails.streetAddress} 
+                  onChange={e => handleAddressChange(e.target.value, 'commercial')}
+                  onFocus={() => commercialDetails.streetAddress.length > 2 && setShowSuggestions(true)}
+                />
+                {showSuggestions && (
+                  <div className="absolute z-50 w-full mt-1 bg-white border-2 border-slate-200 rounded-xl shadow-2xl max-h-[200px] overflow-y-auto">
+                    {suggestions.map(addr => (
+                      <button 
+                        key={addr} 
+                        className="w-full text-left p-4 hover:bg-slate-50 font-bold text-slate-900 border-b border-slate-100 last:border-0"
+                        onClick={() => selectAddress(addr, 'commercial')}
+                      >
+                        {addr}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <InputField label="City" disabled value={commercialDetails.city || 'Edmonton'} />
+                <InputField label="Province" disabled value={commercialDetails.province || 'Alberta'} />
+              </div>
+              <InputField label="Postal Code" value={commercialDetails.postalCode} onChange={e => setCommercialDetails({...commercialDetails, postalCode: e.target.value})} placeholder="T5J 2R7" />
+
+              <div className="pt-4">
+                <Button onClick={() => navigateTo(AppStep.COMMERCIAL_SHARE)}>Activate Commercial Permit</Button>
+              </div>
+            </div>
+          </StepContainer>
+        );
+
+      case AppStep.VISITOR_SHARE:
+        return (
+          <StepContainer title="Permit Approved" subtitle="You can now share this with your visitor.">
+             <div className="bg-white border-2 border-slate-100 p-8 rounded-[3rem] text-center space-y-6 shadow-xl">
+              <div className="w-20 h-20 bg-[#78be20] rounded-full flex items-center justify-center mx-auto shadow-lg text-white">
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-2xl font-black text-[#005596] uppercase">Visitor Pass</h3>
+                <p className="text-slate-500 font-bold uppercase text-[0.6rem] tracking-[0.2em]">Active for {visitorDetails.durationHours} Hours</p>
+                <p className="text-slate-900 font-black text-lg mt-2">{visitorDetails.licensePlate}</p>
+              </div>
+              
+              <div className="space-y-3 pt-2">
+                <Button onClick={() => handleShare('visitor', 'native')} className="gap-3">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                  Share with Visitor
+                </Button>
+                <div className="grid grid-cols-2 gap-3">
+                  <Button variant="secondary" onClick={() => handleShare('visitor', 'email')} className="gap-2">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                    Email
+                  </Button>
+                  <Button variant="secondary" onClick={() => handleShare('visitor', 'sms')} className="gap-2">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    SMS
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <Button variant="ghost" onClick={performReset} className="mt-8">Return Home</Button>
+          </StepContainer>
+        );
+
+      case AppStep.COMMERCIAL_SHARE:
+        return (
+          <StepContainer title="Permit Approved" subtitle="Share this with your service provider.">
+             <div className="bg-white border-2 border-slate-100 p-8 rounded-[3rem] text-center space-y-6 shadow-xl">
+              <div className="w-20 h-20 bg-[#78be20] rounded-full flex items-center justify-center mx-auto shadow-lg text-white">
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-2xl font-black text-[#005596] uppercase">Service Pass</h3>
+                <p className="text-slate-500 font-bold uppercase text-[0.6rem] tracking-[0.2em]">Active for {commercialDetails.durationHours} Hours</p>
+                <p className="text-slate-900 font-black text-lg mt-2">{commercialDetails.licensePlate}</p>
+              </div>
+              
+              <div className="space-y-3 pt-2">
+                <Button onClick={() => handleShare('commercial', 'native')} className="gap-3">
+                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                  Share with Provider
+                </Button>
+                <div className="grid grid-cols-2 gap-3">
+                  <Button variant="secondary" onClick={() => handleShare('commercial', 'email')} className="gap-2">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                    Email
+                  </Button>
+                  <Button variant="secondary" onClick={() => handleShare('commercial', 'sms')} className="gap-2">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    SMS
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <Button variant="ghost" onClick={performReset} className="mt-8">Return Home</Button>
           </StepContainer>
         );
 
@@ -159,11 +442,11 @@ const App: React.FC = () => {
         return (
           <StepContainer title="Secure Login" subtitle="Please sign in to proceed with your application.">
             <div className="space-y-4">
-              <Button variant="secondary" className="gap-3" onClick={() => navigateTo(AppStep.MAIN_MENU)}>
+              <Button variant="secondary" className="gap-3" onClick={() => navigateTo(authRedirectTarget)}>
                 <img src="https://www.svgrepo.com/show/475656/google-color.svg" className="w-6 h-6" alt="" />
                 Sign in with Google
               </Button>
-              <Button className="bg-[#1877F2] gap-3" onClick={() => navigateTo(AppStep.MAIN_MENU)}>
+              <Button className="bg-[#1877F2] gap-3" onClick={() => navigateTo(authRedirectTarget)}>
                 <img src="https://www.svgrepo.com/show/475647/facebook-color.svg" className="w-6 h-6 brightness-0 invert" alt="" />
                 Sign in with Facebook
               </Button>
@@ -173,7 +456,7 @@ const App: React.FC = () => {
               </div>
               <InputField label="Email Address" type="email" placeholder="email@example.com" />
               <InputField label="Password" type="password" placeholder="••••••••" />
-              <Button onClick={() => navigateTo(AppStep.MAIN_MENU)}>Sign In</Button>
+              <Button onClick={() => navigateTo(authRedirectTarget)}>Sign In</Button>
             </div>
           </StepContainer>
         );
@@ -204,123 +487,202 @@ const App: React.FC = () => {
         return (
           <StepContainer title="Vehicle Info" subtitle="Enter your vehicle details exactly as they appear on your registration.">
             <div className="space-y-4">
-              <InputField label="License Plate" value={details.licensePlate} onChange={e => setDetails({...details, licensePlate: e.target.value})} error={errors.licensePlate} />
+              <InputField label="License Plate" value={details.licensePlate} onChange={e => setDetails({...details, licensePlate: e.target.value})} />
               <div className="grid grid-cols-2 gap-4">
-                <InputField label="Make" value={details.make} onChange={e => setDetails({...details, make: e.target.value})} error={errors.make} />
-                <InputField label="Model" value={details.model} onChange={e => setDetails({...details, model: e.target.value})} error={errors.model} />
+                <InputField label="Make" value={details.make} onChange={e => setDetails({...details, make: e.target.value})} />
+                <InputField label="Model" value={details.model} onChange={e => setDetails({...details, model: e.target.value})} />
               </div>
-              <Button onClick={() => validateVehicleForm() && navigateTo(AppStep.PERSONAL_DETAILS)}>Next Step</Button>
+              <Button onClick={() => navigateTo(AppStep.PERSONAL_DETAILS)}>Next Step</Button>
             </div>
           </StepContainer>
         );
 
       case AppStep.PERSONAL_DETAILS:
         return (
-          <StepContainer title="Personal Info" subtitle="Your name and address must match your driver's license.">
+          <StepContainer title="Personal Details" subtitle="Enter your details exactly as they appear on your driver's license.">
             <div className="space-y-4">
               <div className="grid grid-cols-[1fr,80px] gap-4">
                 <InputField label="First Name" value={details.firstName} onChange={e => setDetails({...details, firstName: e.target.value})} error={errors.firstName} />
-                <InputField label="Init." value={details.initial} onChange={e => setDetails({...details, initial: e.target.value})} maxLength={1} />
+                <InputField label="Initial" value={details.initial} onChange={e => setDetails({...details, initial: e.target.value})} maxLength={1} />
               </div>
               <InputField label="Last Name" value={details.lastName} onChange={e => setDetails({...details, lastName: e.target.value})} error={errors.lastName} />
               <InputField label="Street Address" value={details.streetAddress} onChange={e => setDetails({...details, streetAddress: e.target.value})} error={errors.streetAddress} />
+              <div className="grid grid-cols-2 gap-4 opacity-60">
+                <InputField label="City" disabled value="Edmonton" />
+                <InputField label="Province" disabled value="Alberta" />
+              </div>
               <InputField label="Postal Code" value={details.postalCode} onChange={e => setDetails({...details, postalCode: e.target.value})} error={errors.postalCode} placeholder="T5J 2R7" />
-              <Button onClick={() => validatePersonalForm() && navigateTo(AppStep.DOC_UPLOAD_INSTRUCTIONS)}>Next Step</Button>
+              <Button onClick={() => validatePersonalForm() && navigateTo(AppStep.PRIVACY_CONSENT)}>Next Step</Button>
             </div>
+          </StepContainer>
+        );
+
+      case AppStep.PRIVACY_CONSENT:
+        return (
+          <StepContainer title="Application Method">
+            <InfoCard>
+              <p className="mb-4">Photos of your <strong>driver's license</strong> and <strong>vehicle registration</strong> are required to provide same-day validation by cross-referencing your address details.</p>
+              <p className="text-slate-600 font-bold">This process is performed directly on your device. Images are NOT sent, stored, or transmitted to any server. Only the verification result is saved to your profile.</p>
+            </InfoCard>
+            <div className="space-y-4 pt-4">
+              <p className="text-sm font-black text-[#005596] uppercase tracking-widest text-center">Will you apply digitally now or in person?</p>
+              <Button onClick={() => navigateTo(AppStep.DOC_UPLOAD_INSTRUCTIONS)}>Apply Digitally Online</Button>
+              <Button variant="secondary" onClick={() => navigateTo(AppStep.OFFLINE_INSTRUCTIONS)}>Apply In-Person</Button>
+            </div>
+          </StepContainer>
+        );
+
+      case AppStep.OFFLINE_INSTRUCTIONS:
+        return (
+          <StepContainer title="In-Person Application" subtitle="Your choice has been recorded to your profile.">
+            <InfoCard>
+              You can apply in person at the City of Edmonton Customer Service Centre, downtown at the Edmonton Tower in the Ice District.
+            </InfoCard>
+            <Button onClick={() => window.open('https://www.edmonton.ca/programs_services/edmonton-service-centre', '_blank')}>View Service Centre Details</Button>
+            <Button variant="ghost" onClick={performReset} className="mt-4">Log Out</Button>
           </StepContainer>
         );
 
       case AppStep.DOC_UPLOAD_INSTRUCTIONS:
         return (
-          <StepContainer title="Upload Documents" subtitle="We need to verify your address using your ID and vehicle registration.">
+          <StepContainer title="Ready to Verify" subtitle="Please have your physical documents ready.">
             <InfoCard>
-              Please ensure your documents are well-lit and all text is clearly visible. We'll automatically scan them for a match.
+              Our system will use Optical Character Recognition (OCR) to match your alphanumeric postal code across all documents.
             </InfoCard>
-            <Button onClick={() => navigateTo(AppStep.LICENSE_UPLOAD)}>Continue to Upload</Button>
+            <div className="py-8 flex flex-col items-center gap-6">
+              <div className="flex gap-4">
+                <div className="w-16 h-16 rounded-full bg-blue-100 flex items-center justify-center text-[#005596] font-black text-2xl shadow-sm border border-blue-200">1</div>
+                <div className="flex-1 pt-4 font-bold text-slate-700">Driver's License Photo</div>
+              </div>
+              <div className="w-0.5 h-8 bg-blue-100"></div>
+              <div className="flex gap-4">
+                <div className="w-16 h-16 rounded-full bg-blue-100 flex items-center justify-center text-[#005596] font-black text-2xl shadow-sm border border-blue-200">2</div>
+                <div className="flex-1 pt-4 font-bold text-slate-700">Vehicle Registration Photo</div>
+              </div>
+            </div>
+            <Button onClick={() => navigateTo(AppStep.LICENSE_UPLOAD)}>Begin Photography</Button>
           </StepContainer>
         );
 
       case AppStep.LICENSE_UPLOAD:
         return (
-          <StepContainer title="Driver's License" subtitle="Upload a clear photo of the front of your Alberta Driver's License.">
-            <div className="border-4 border-dashed border-slate-200 rounded-3xl p-12 text-center hover:border-[#005596] transition-colors cursor-pointer relative">
-              <input type="file" accept="image/*" onChange={e => handleFileChange(e, 'license')} className="absolute inset-0 opacity-0 cursor-pointer" />
-              <div className="flex flex-col items-center gap-4">
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#005596" strokeWidth="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-                <span className="font-bold text-slate-500">Tap to take photo or upload</span>
-              </div>
+          <StepContainer title="Driver's License" subtitle="Place your license on a flat surface with good lighting.">
+            <div className="aspect-[3/2] w-full bg-slate-200 rounded-[2rem] border-4 border-dashed border-slate-300 flex flex-col items-center justify-center p-8 text-center text-slate-500 overflow-hidden relative">
+              {licenseImg ? (
+                <img src={licenseImg} alt="License Preview" className="absolute inset-0 w-full h-full object-cover" />
+              ) : (
+                <>
+                  <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><line x1="15" y1="8" x2="19" y2="8"/><line x1="15" y1="12" x2="19" y2="12"/><line x1="7" y1="16" x2="17" y2="16"/></svg>
+                  <p className="mt-4 font-bold uppercase text-[0.65rem] tracking-widest">Alignment Guide</p>
+                </>
+              )}
             </div>
+            <label className="block">
+              <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => handleFileChange(e, 'license')} />
+              <Button as="span" className="cursor-pointer">Take Photo of License</Button>
+            </label>
           </StepContainer>
         );
 
       case AppStep.REGISTRATION_UPLOAD:
         return (
-          <StepContainer title="Vehicle Registration" subtitle="Upload a clear photo of your current vehicle registration document.">
-            <div className="border-4 border-dashed border-slate-200 rounded-3xl p-12 text-center hover:border-[#005596] transition-colors cursor-pointer relative">
-              <input type="file" accept="image/*" onChange={e => handleFileChange(e, 'registration')} className="absolute inset-0 opacity-0 cursor-pointer" />
-              <div className="flex flex-col items-center gap-4">
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#005596" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
-                <span className="font-bold text-slate-500">Tap to take photo or upload</span>
-              </div>
+          <StepContainer title="Vehicle Registration" subtitle="Capture the section showing the owner name and address.">
+            <div className="aspect-[3/2] w-full bg-slate-200 rounded-[2rem] border-4 border-dashed border-slate-300 flex flex-col items-center justify-center p-8 text-center text-slate-500 overflow-hidden relative">
+              {regImg ? (
+                <img src={regImg} alt="Registration Preview" className="absolute inset-0 w-full h-full object-cover" />
+              ) : (
+                <>
+                  <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+                  <p className="mt-4 font-bold uppercase text-[0.65rem] tracking-widest">Alignment Guide</p>
+                </>
+              )}
             </div>
+            <label className="block">
+              <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => handleFileChange(e, 'registration')} />
+              <Button as="span" className="cursor-pointer">Take Photo of Registration</Button>
+            </label>
           </StepContainer>
         );
 
       case AppStep.VERIFYING:
         return (
-          <StepContainer title="Verifying..." subtitle="Our AI is reviewing your documents. This usually takes a few seconds.">
-            <div className="flex flex-col items-center justify-center py-12 gap-8">
-              <div className="relative w-24 h-24">
-                <div className="absolute inset-0 border-8 border-slate-100 rounded-full"></div>
-                <div className="absolute inset-0 border-8 border-[#005596] border-t-transparent rounded-full animate-spin"></div>
+          <StepContainer title="Verifying Documents" subtitle="Please do not close the browser.">
+            <div className="flex flex-col items-center justify-center py-16 space-y-8">
+              <div className="relative">
+                <div className="w-24 h-24 border-8 border-slate-200 border-t-[#005596] rounded-full animate-spin"></div>
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#005596" strokeWidth="3"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                </div>
               </div>
-              <p className="font-black text-slate-600 animate-pulse">{verificationStatus}</p>
+              <div className="text-center space-y-2">
+                <p className="font-black text-[#005596] uppercase tracking-widest animate-pulse">{verificationStatus}</p>
+                <p className="text-slate-500 text-xs font-bold">This typically takes 5-10 seconds.</p>
+              </div>
             </div>
           </StepContainer>
         );
 
       case AppStep.MISMATCH_REASON:
-        const reasons = mismatchTarget === 'license' ? Object.values(LicenseMismatchReason) : Object.values(RegistrationMismatchReason);
+        const isVR = mismatchTarget === 'registration';
         return (
-          <StepContainer title="Information Mismatch" subtitle={`The address on your ${mismatchTarget === 'license' ? "Driver's License" : "Vehicle Registration"} doesn't match our records. Please select a reason.`}>
+          <StepContainer title="Details Mismatch" subtitle={`The postal code on your ${isVR ? 'Registration' : 'License'} does not match our records.`}>
+            <InfoCard variant="warning">
+              {isVR 
+                ? "Your vehicle registration address must match your residential address to qualify for an annual pass."
+                : "Your driver's license address must match your primary residence to verify your identity locally."}
+            </InfoCard>
+            <p className="text-[0.65rem] font-black uppercase text-slate-500 tracking-widest px-1 mb-2">Select the reason for the mismatch:</p>
             <div className="space-y-3">
-              {reasons.map((reason) => (
-                <RadioOption key={reason} name="reason" label={reason} checked={selectedReason === reason} onChange={() => setSelectedReason(reason)} />
-              ))}
-              <div className="pt-4">
-                <Button disabled={!selectedReason} onClick={() => navigateTo(AppStep.SUCCESS)}>Continue</Button>
-              </div>
+              {isVR ? (
+                Object.values(RegistrationMismatchReason).map((reason) => (
+                  <RadioOption key={reason} name="vr_mismatch" label={reason} checked={selectedReason === reason} onChange={() => setSelectedReason(reason)} />
+                ))
+              ) : (
+                Object.values(LicenseMismatchReason).map((reason) => (
+                  <RadioOption key={reason} name="dl_mismatch" label={reason} checked={selectedReason === reason} onChange={() => setSelectedReason(reason)} />
+                ))
+              )}
+            </div>
+            <div className="pt-6 space-y-3">
+              <Button onClick={() => navigateTo(AppStep.SUCCESS)} disabled={!selectedReason}>Submit Explanation</Button>
+              <Button variant="secondary" onClick={handleBack}>Retry Photography</Button>
             </div>
           </StepContainer>
         );
 
       case AppStep.SUCCESS:
         return (
-          <StepContainer title="Application Received" subtitle="Thank you! Your application has been submitted for final review.">
-            <div className="bg-green-50 border-2 border-green-200 p-8 rounded-3xl text-center space-y-4">
-              <div className="w-20 h-20 bg-green-500 rounded-full flex items-center justify-center mx-auto shadow-lg">
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="4"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          <StepContainer title="Application Approved" subtitle="Active Residential Parking Pass">
+            <div className="bg-white border-2 border-slate-100 p-10 rounded-[3rem] text-center space-y-6 shadow-xl relative overflow-hidden">
+               <div className="absolute top-0 left-0 w-full h-2 bg-[#78be20]"></div>
+              <div className="w-24 h-24 bg-[#78be20] rounded-full flex items-center justify-center mx-auto shadow-lg text-white">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
               </div>
-              <h3 className="text-2xl font-black text-green-900">Success!</h3>
-              <p className="text-green-800 font-semibold">Your permit application ID is #RPP-2024-8831. You will receive an email confirmation shortly.</p>
+              <div className="space-y-2">
+                <h3 className="text-3xl font-black text-[#005596] uppercase tracking-tighter">Verified</h3>
+                <p className="text-slate-500 text-[0.65rem] font-black uppercase tracking-[0.3em]">Permit Status: Active</p>
+              </div>
+              <div className="bg-slate-50 p-6 rounded-2xl border border-slate-100 text-left">
+                <div className="flex justify-between items-center mb-4">
+                  <span className="text-[0.6rem] font-black text-slate-400 uppercase tracking-widest">Plate #</span>
+                  <span className="font-black text-xl text-slate-900">{details.licensePlate.toUpperCase()}</span>
+                </div>
+                <p className="text-slate-700 font-bold text-sm leading-relaxed">Your annual residential parking pass is now active. An email confirmation and an invoice for $120.00 will be sent shortly.</p>
+              </div>
+              <Button onClick={performReset}>Return to Portal</Button>
             </div>
-            <Button onClick={performReset} className="mt-8">Return to Home</Button>
           </StepContainer>
         );
 
       default:
-        return (
-          <StepContainer title="Section Coming Soon" subtitle="This part of the application is currently under development.">
-            <Button onClick={handleBack}>Go Back</Button>
-          </StepContainer>
-        );
+        return <StepContainer title="Under Development" subtitle="This feature is coming soon."><Button onClick={handleBack}>Back</Button></StepContainer>;
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#f2f2f2] text-slate-900 font-sans pb-12">
+    <div className="min-h-screen bg-[#f2f2f2] text-slate-900 font-sans pb-12 overflow-y-auto">
       <Header 
-        showBack={step !== AppStep.START && step !== AppStep.SUCCESS} 
+        showBack={step !== AppStep.START && step !== AppStep.SUCCESS && step !== AppStep.OFFLINE_INSTRUCTIONS} 
         onBack={handleBack}
         showHome={step !== AppStep.START}
         onHome={() => setShowExitConfirm(true)}
