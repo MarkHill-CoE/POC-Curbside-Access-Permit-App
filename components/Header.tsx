@@ -4,11 +4,12 @@ import React from 'react';
 interface HeaderProps {
   onBack?: () => void;
   onHome?: () => void;
+  onHelp?: () => void;
   showBack?: boolean;
   showHome?: boolean;
 }
 
-const Header: React.FC<HeaderProps> = ({ onBack, onHome, showBack, showHome }) => {
+const Header: React.FC<HeaderProps> = ({ onBack, onHome, onHelp, showBack, showHome }) => {
   return (
     <header className="bg-[#005596] text-white px-4 py-3 flex items-center justify-between shadow-md sticky top-0 z-50 min-h-[64px]">
       <div className="flex items-center gap-1">
@@ -38,11 +39,11 @@ const Header: React.FC<HeaderProps> = ({ onBack, onHome, showBack, showHome }) =
           </button>
         )}
         <button 
-          className="w-12 h-12 flex items-center justify-center hover:bg-white/10 active:bg-white/20 rounded-full transition-colors opacity-90 hover:opacity-100 focus:outline-none"
-          aria-label="Main menu"
-          aria-expanded="false"
+          onClick={onHelp}
+          className="w-12 h-12 flex items-center justify-center hover:bg-white/10 active:bg-white/20 rounded-full transition-colors focus:outline-none"
+          aria-label="Help and Frequently Asked Questions"
         >
-          <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
         </button>
       </nav>
     </header>

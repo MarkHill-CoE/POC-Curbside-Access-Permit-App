@@ -15,6 +15,7 @@ export enum AppStep {
   VERIFYING,
   SUCCESS,
   MISMATCH_REASON,
+  PENDING_REVIEW, // Added for manual review cases
   OFFLINE_INSTRUCTIONS,
   ACTIVE_PERMITS,
   VISITOR_SUBTYPE_CHOICE,

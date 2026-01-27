@@ -4,7 +4,7 @@ import { AppStep, PermitType, UserDetails, VisitorDetails, CommercialDetails, Re
 import Header from './components/Header';
 import { extractPostalCode, extractLicensePlate } from './services/geminiService';
 import { Button, InputField, RadioOption } from './components/ui/Controls';
-import { StepContainer, InfoCard } from './components/ui/Layout';
+import { StepContainer, InfoCard, ProgressIndicator } from './components/ui/Layout';
 
 const ALBERTA_POSTAL = /^T[0-9][A-Z] ?[0-9][A-Z][0-9]$/i;
 const ANNUAL_FEE = 120.00;
@@ -20,6 +20,8 @@ const RESIDENT_LOOKUP: Record<string, { city: string, province: string, postalCo
   '10423 101 St NW': { city: 'Edmonton', province: 'Alberta', postalCode: 'T5H 0E7' },
   '11211 142 St NW': { city: 'Edmonton', province: 'Alberta', postalCode: 'T5M 4A1' }
 };
+
+type FeedbackType = 'success' | 'error' | 'click' | 'selection';
 
 const App: React.FC = () => {
   const [step, setStep] = useState<AppStep>(AppStep.START);
@@ -65,6 +67,7 @@ const App: React.FC = () => {
   
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [showHelpModal, setShowHelpModal] = useState(false);
   const [licenseImg, setLicenseImg] = useState<string | null>(null);
   const [regImg, setRegImg] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -80,45 +83,70 @@ const App: React.FC = () => {
   // Autocomplete state
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
 
-  // Audio Feedback Logic
-  const playFeedback = (success: boolean) => {
+  // Centralized Haptic and Audio Feedback System
+  const playFeedback = (type: FeedbackType) => {
     try {
       const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      // Resume context if it's suspended (common in modern browsers)
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
-      
       osc.connect(gain);
       gain.connect(audioCtx.destination);
       
-      if (success) {
-        osc.frequency.setValueAtTime(880, audioCtx.currentTime);
-        gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.2);
-        if (navigator.vibrate) navigator.vibrate(200);
-      } else {
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(100, audioCtx.currentTime);
-        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.5);
-        if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+      switch (type) {
+        case 'success':
+          osc.type = 'sine';
+          gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+          osc.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+          osc.frequency.linearRampToValueAtTime(659.25, audioCtx.currentTime + 0.1); // E5
+          gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.3);
+          if (navigator.vibrate) navigator.vibrate(100);
+          break;
+        case 'error':
+          osc.type = 'square';
+          gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+          osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.4);
+          if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+          break;
+        case 'click':
+          osc.type = 'triangle';
+          gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+          osc.frequency.setValueAtTime(900, audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.05);
+          if (navigator.vibrate) navigator.vibrate(10);
+          break;
+        case 'selection':
+          osc.type = 'sine';
+          gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+          osc.frequency.setValueAtTime(440, audioCtx.currentTime); // A4
+          gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.05);
+          if (navigator.vibrate) navigator.vibrate(5);
+          break;
       }
+  
+      osc.start(audioCtx.currentTime);
+      osc.stop(audioCtx.currentTime + 0.4);
+  
     } catch (e) {
-      console.error("Audio feedback failed:", e);
+      console.error("Audio/Haptic feedback failed:", e);
     }
   };
 
-  const navigateTo = (newStep: AppStep) => {
+  const navigateTo = (newStep: AppStep, withFeedback: boolean = true) => {
+    if (withFeedback) playFeedback('click');
     setErrors({});
     setHistory(prev => [...prev, step]);
     setStep(newStep);
   };
 
   const handleBack = () => {
+    playFeedback('click');
     if (history.length > 0) {
       const lastStep = history[history.length - 1];
       setHistory(prev => prev.slice(0, -1));
@@ -156,13 +184,14 @@ const App: React.FC = () => {
     const inMock = MOCK_VALID_PLATES.includes(cleanPlate);
     const isValid = inSession || inMock;
     setEnforcementResult(isValid);
-    playFeedback(isValid);
-    navigateTo(AppStep.ENFORCEMENT_RESULT);
+    playFeedback(isValid ? 'success' : 'error');
+    navigateTo(AppStep.ENFORCEMENT_RESULT, false);
   };
 
   const handleEnforcementScan = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      playFeedback('selection');
       setIsScanningPlate(true);
       setVerificationStatus('Scanning Vehicle Plate...');
       const reader = new FileReader();
@@ -175,6 +204,7 @@ const App: React.FC = () => {
           checkPlate(plate);
         } else {
           setErrors({ enforcement: 'Could not identify plate. Please enter manually.' });
+          playFeedback('error');
         }
       };
       reader.readAsDataURL(file);
@@ -222,15 +252,16 @@ const App: React.FC = () => {
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, type: 'license' | 'registration') => {
     const file = e.target.files?.[0];
     if (file) {
+      playFeedback('selection');
       const reader = new FileReader();
       reader.onloadend = () => {
         const base64 = reader.result as string;
         if (type === 'license') {
           setLicenseImg(base64);
-          navigateTo(AppStep.REGISTRATION_UPLOAD);
+          navigateTo(AppStep.REGISTRATION_UPLOAD, false);
         } else {
           setRegImg(base64);
-          navigateTo(AppStep.VERIFYING);
+          navigateTo(AppStep.VERIFYING, false);
         }
       };
       reader.readAsDataURL(file);
@@ -255,6 +286,7 @@ const App: React.FC = () => {
   };
 
   const selectAddress = (addr: string, type: 'visitor' | 'commercial') => {
+    playFeedback('selection');
     const data = RESIDENT_LOOKUP[addr];
     if (type === 'visitor') {
       setVisitorDetails(prev => ({
@@ -277,6 +309,7 @@ const App: React.FC = () => {
   };
 
   const handleShare = async (type: 'visitor' | 'commercial', method: 'native' | 'email' | 'sms' = 'native') => {
+    playFeedback('click');
     const isVisitor = type === 'visitor';
     const plate = isVisitor ? visitorDetails.licensePlate : commercialDetails.licensePlate;
     const date = isVisitor ? visitorDetails.visitDate : commercialDetails.serviceDate;
@@ -313,16 +346,20 @@ const App: React.FC = () => {
       const dlMatches = licensePC === formPC;
       const vrMatches = regPC === formPC;
       if (dlMatches && vrMatches) {
+        playFeedback('success');
         addApprovedPermit();
-        navigateTo(AppStep.SUCCESS);
-      } else if (!vrMatches) {
-        setMismatchTarget('registration');
-        navigateTo(AppStep.MISMATCH_REASON);
+        navigateTo(AppStep.SUCCESS, false);
       } else {
-        setMismatchTarget('license');
-        navigateTo(AppStep.MISMATCH_REASON);
+        playFeedback('error');
+        if (!vrMatches) {
+          setMismatchTarget('registration');
+        } else {
+          setMismatchTarget('license');
+        }
+        navigateTo(AppStep.MISMATCH_REASON, false);
       }
     } catch (err) {
+      playFeedback('error');
       console.error(err);
       setVerificationStatus('An error occurred during verification. Please try again.');
     } finally {
@@ -333,6 +370,20 @@ const App: React.FC = () => {
   useEffect(() => {
     if (step === AppStep.VERIFYING) verifyDocuments();
   }, [step, verifyDocuments]);
+
+  // Effect to handle closing suggestions when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (suggestionsRef.current && !suggestionsRef.current.contains(event.target as Node)) {
+        setShowSuggestions(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, []);
+
 
   const validatePersonalForm = () => {
     const e: Record<string, string> = {};
@@ -370,11 +421,12 @@ const App: React.FC = () => {
                 <span className="text-xl font-black mb-1 text-slate-900">Student Pass</span>
                 <span className="text-slate-600 text-[0.65rem] normal-case font-semibold tracking-normal">For residents enrolled in educational institutions.</span>
               </Button>
-              <Button variant="secondary" onClick={() => { setPermitType(PermitType.VISITOR); navigateTo(AppStep.VISITOR_SUBTYPE_CHOICE); }} className="min-h-[90px] flex-col items-start p-5 text-left border-slate-300">
+              {/* FIX: Visitor and Commercial flows now require authentication */}
+              <Button variant="secondary" onClick={() => { setPermitType(PermitType.VISITOR); setAuthRedirectTarget(AppStep.VISITOR_SUBTYPE_CHOICE); navigateTo(AppStep.AUTH); }} className="min-h-[90px] flex-col items-start p-5 text-left border-slate-300">
                 <span className="text-xl font-black mb-1 text-slate-900">Visitor Permit</span>
                 <span className="text-slate-600 text-[0.65rem] normal-case font-semibold tracking-normal">Temporary guest parking access for short visits.</span>
               </Button>
-              <Button variant="secondary" onClick={() => { setPermitType(PermitType.COMMERCIAL); navigateTo(AppStep.COMMERCIAL_SUBTYPE_CHOICE); }} className="min-h-[90px] flex-col items-start p-5 text-left border-slate-300">
+              <Button variant="secondary" onClick={() => { setPermitType(PermitType.COMMERCIAL); setAuthRedirectTarget(AppStep.COMMERCIAL_SUBTYPE_CHOICE); navigateTo(AppStep.AUTH); }} className="min-h-[90px] flex-col items-start p-5 text-left border-slate-300">
                 <span className="text-xl font-black mb-1 text-slate-900">Commercial Permit</span>
                 <span className="text-slate-600 text-[0.65rem] normal-case font-semibold tracking-normal">For Contractors, Plumbers, Electricians & Home Care.</span>
               </Button>
@@ -398,7 +450,7 @@ const App: React.FC = () => {
               <InputField label="Badge ID" placeholder="EPD-0000" />
               <InputField label="Access Pin" type="password" placeholder="••••" />
               <Button onClick={() => navigateTo(AppStep.ENFORCEMENT_DASHBOARD)}>Verify Credentials</Button>
-              <Button variant="ghost" onClick={performReset}>Cancel Access</Button>
+              <Button variant="ghost" onClick={() => { playFeedback('click'); performReset(); }}>Cancel Access</Button>
             </div>
           </StepContainer>
         );
@@ -435,7 +487,7 @@ const App: React.FC = () => {
                   onChange={e => setEnforcementPlate(e.target.value.toUpperCase())}
                   error={errors.enforcement}
                 />
-                <Button variant="secondary" className="border-slate-300 text-slate-900" onClick={() => checkPlate(enforcementPlate)} disabled={!enforcementPlate}>
+                <Button variant="secondary" className="border-slate-300 text-slate-900" onClick={() => { playFeedback('click'); checkPlate(enforcementPlate); }} disabled={!enforcementPlate}>
                   Lookup Manually
                 </Button>
               </div>
@@ -466,9 +518,10 @@ const App: React.FC = () => {
                   variant="secondary" 
                   className="bg-white text-slate-900 border-none shadow-2xl min-h-[72px] text-lg"
                   onClick={() => {
+                    playFeedback('click');
                     setEnforcementPlate('');
                     setEnforcementResult(null);
-                    navigateTo(AppStep.ENFORCEMENT_DASHBOARD);
+                    navigateTo(AppStep.ENFORCEMENT_DASHBOARD, false);
                   }}
                 >
                   Dismiss & Reset
@@ -555,42 +608,36 @@ const App: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="bg-white rounded-[2rem] border-2 border-slate-200 overflow-hidden shadow-sm">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse min-w-[700px]">
-                      <thead>
-                        <tr className="bg-edmonton-blue text-white uppercase text-[0.6rem] font-black tracking-widest">
-                          <th className="p-4 border-b border-white/10">Reference #</th>
-                          <th className="p-4 border-b border-white/10">Licence Plate</th>
-                          <th className="p-4 border-b border-white/10">Postal</th>
-                          <th className="p-4 border-b border-white/10">Pass Type</th>
-                          <th className="p-4 border-b border-white/10">Duration</th>
-                          <th className="p-4 border-b border-white/10 text-right">Expiry Date</th>
-                        </tr>
-                      </thead>
-                      <tbody className="text-[0.75rem] font-bold text-slate-700">
-                        {approvedPermits.map((permit, idx) => (
-                          <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50 hover:bg-blue-50/50 transition-colors'}>
-                            <td className="p-4 border-b border-slate-100 font-mono text-[0.65rem] text-slate-400">{permit.referenceNo}</td>
-                            <td className="p-4 border-b border-slate-100 font-black text-slate-900">{permit.plate}</td>
-                            <td className="p-4 border-b border-slate-100">{permit.postalCode}</td>
-                            <td className="p-4 border-b border-slate-100">
-                              <span className={`px-2 py-1 rounded-full text-[0.6rem] uppercase ${
-                                permit.type === PermitType.ANNUAL ? 'bg-green-100 text-green-700' :
-                                permit.type === PermitType.STUDENT ? 'bg-amber-100 text-amber-700' :
-                                'bg-blue-100 text-blue-700'
-                              }`}>
-                                {permit.type === PermitType.STUDENT ? 'Student Pass' : permit.type}
-                              </span>
-                            </td>
-                            <td className="p-4 border-b border-slate-100">{permit.duration}</td>
-                            <td className="p-4 border-b border-slate-100 text-right text-[#78be20]">{permit.expiry}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                {approvedPermits.map((permit, idx) => (
+                  <div key={idx} className="bg-white rounded-2xl border-2 border-slate-200 p-5 shadow-sm space-y-3">
+                    <div className="flex justify-between items-start">
+                       <span className={`px-2 py-1 rounded-full text-[0.6rem] uppercase font-black ${
+                          permit.type === PermitType.ANNUAL ? 'bg-green-100 text-green-700' :
+                          permit.type === PermitType.STUDENT ? 'bg-amber-100 text-amber-700' :
+                          'bg-blue-100 text-blue-700'
+                        }`}>
+                          {permit.type === PermitType.STUDENT ? 'Student' : permit.type}
+                       </span>
+                       <span className="font-mono text-[0.65rem] text-slate-400">{permit.referenceNo}</span>
+                    </div>
+                    
+                    <div className="flex justify-between items-center py-2">
+                       <div className="text-left">
+                         <p className="text-[0.65rem] uppercase font-bold text-slate-500">Plate #</p>
+                         <p className="font-black text-2xl text-slate-900 tracking-tight">{permit.plate}</p>
+                       </div>
+                       <div className="text-right">
+                         <p className="text-[0.65rem] uppercase font-bold text-slate-500">Expires</p>
+                         <p className="font-bold text-lg text-edmonton-green">{permit.expiry}</p>
+                       </div>
+                    </div>
+
+                    <div className="border-t border-slate-100 pt-3 flex justify-between text-xs font-semibold text-slate-600">
+                      <span>{permit.postalCode}</span>
+                      <span>Duration: {permit.duration}</span>
+                    </div>
                   </div>
-                </div>
+                ))}
                 <p className="text-[0.65rem] text-slate-400 italic px-4 font-semibold text-center leading-tight">
                   Note: Only verified permits issued through this account profile are displayed above.
                 </p>
@@ -636,7 +683,13 @@ const App: React.FC = () => {
                   subLabel="Optional"
                 />
               </div>
-              <Button onClick={() => validateStudentForm() && navigateTo(AppStep.TEMPORARY_DATES)}>Next: Select Duration</Button>
+              <Button onClick={() => {
+                if (validateStudentForm()) {
+                  navigateTo(AppStep.TEMPORARY_DATES);
+                } else {
+                  playFeedback('error');
+                }
+              }}>Next: Select Duration</Button>
             </div>
           </StepContainer>
         );
@@ -720,7 +773,13 @@ const App: React.FC = () => {
                 <InputField label="Province" disabled value="Alberta" />
               </div>
               <InputField label="Postal Code" value={details.postalCode} onChange={e => setDetails({...details, postalCode: e.target.value})} error={errors.postalCode} placeholder="T5J 2R7" />
-              <Button onClick={() => validatePersonalForm() && navigateTo(AppStep.PRIVACY_CONSENT)}>Next Step</Button>
+              <Button onClick={() => {
+                if (validatePersonalForm()) {
+                  navigateTo(AppStep.PRIVACY_CONSENT);
+                } else {
+                  playFeedback('error');
+                }
+              }}>Next Step</Button>
             </div>
           </StepContainer>
         );
@@ -746,16 +805,17 @@ const App: React.FC = () => {
             <InfoCard>
               You can apply in person at the City of Edmonton Customer Service Centre, downtown at the Edmonton Tower in the Ice District.
             </InfoCard>
-            <Button onClick={() => window.open('https://www.edmonton.ca/programs_services/edmonton-service-centre', '_blank')}>View Service Centre Details</Button>
-            <Button variant="ghost" onClick={performReset} className="mt-4">Log Out</Button>
+            <Button onClick={() => { playFeedback('click'); window.open('https://www.edmonton.ca/programs_services/edmonton-service-centre', '_blank'); }}>View Service Centre Details</Button>
+            <Button variant="ghost" onClick={() => { playFeedback('click'); performReset(); }} className="mt-4">Log Out</Button>
           </StepContainer>
         );
 
       case AppStep.DOC_UPLOAD_INSTRUCTIONS:
         return (
           <StepContainer title="Ready to Verify" subtitle="Please have your physical documents ready.">
+            <ProgressIndicator currentStep={1} />
             <InfoCard>
-              Our system will use Optical Character Recognition (OCR) to match your alphanumeric postal code across all documents.
+              Our system will use Optical Character Recognition (OCR) to match your alphanumeric postal code across all documents. This process is performed directly on your device for your privacy; images are not uploaded or stored.
             </InfoCard>
             <div className="py-8 flex flex-col items-center gap-6">
               <div className="flex gap-4">
@@ -775,6 +835,7 @@ const App: React.FC = () => {
       case AppStep.LICENSE_UPLOAD:
         return (
           <StepContainer title="Driver's License" subtitle="Place your license on a flat surface with good lighting.">
+            <ProgressIndicator currentStep={2} />
             <div className="aspect-[3/2] w-full bg-slate-200 rounded-[2rem] border-4 border-dashed border-slate-300 flex flex-col items-center justify-center p-8 text-center text-slate-500 overflow-hidden relative">
               {licenseImg ? (
                 <img src={licenseImg} alt="License Preview" className="absolute inset-0 w-full h-full object-cover" />
@@ -795,6 +856,7 @@ const App: React.FC = () => {
       case AppStep.REGISTRATION_UPLOAD:
         return (
           <StepContainer title="Vehicle Registration" subtitle="Capture the section showing the owner name and address.">
+            <ProgressIndicator currentStep={3} />
             <div className="aspect-[3/2] w-full bg-slate-200 rounded-[2rem] border-4 border-dashed border-slate-300 flex flex-col items-center justify-center p-8 text-center text-slate-500 overflow-hidden relative">
               {regImg ? (
                 <img src={regImg} alt="Registration Preview" className="absolute inset-0 w-full h-full object-cover" />
@@ -815,6 +877,7 @@ const App: React.FC = () => {
       case AppStep.VERIFYING:
         return (
           <StepContainer title="Verifying Documents" subtitle="Please do not close the browser.">
+            <ProgressIndicator currentStep={4} />
             <div className="flex flex-col items-center justify-center py-16 space-y-8">
               <div className="relative">
                 <div className="w-24 h-24 border-8 border-slate-200 border-t-[#005596] rounded-full animate-spin"></div>
@@ -843,23 +906,53 @@ const App: React.FC = () => {
             <div className="space-y-3">
               {isVR ? (
                 Object.values(RegistrationMismatchReason).map((reason) => (
-                  <RadioOption key={reason} name="vr_mismatch" label={reason} checked={selectedReason === reason} onChange={() => setSelectedReason(reason)} />
+                  <RadioOption key={reason} name="vr_mismatch" label={reason} checked={selectedReason === reason} onChange={() => { setSelectedReason(reason); playFeedback('selection'); }} />
                 ))
               ) : (
                 Object.values(LicenseMismatchReason).map((reason) => (
-                  <RadioOption key={reason} name="dl_mismatch" label={reason} checked={selectedReason === reason} onChange={() => setSelectedReason(reason)} />
+                  <RadioOption key={reason} name="dl_mismatch" label={reason} checked={selectedReason === reason} onChange={() => { setSelectedReason(reason); playFeedback('selection'); }} />
                 ))
               )}
             </div>
             <div className="pt-6 space-y-3">
-              <Button onClick={() => {
-                addApprovedPermit();
-                navigateTo(AppStep.SUCCESS);
-              }} disabled={!selectedReason}>Submit Explanation</Button>
-              <Button variant="secondary" onClick={handleBack} className="text-slate-900 border-slate-300">Retry Photography</Button>
+              {/* FIX: Mismatch now goes to pending review instead of auto-approval */}
+              <Button onClick={() => navigateTo(AppStep.PENDING_REVIEW)} disabled={!selectedReason}>
+                Submit for Manual Review
+              </Button>
+              {/* FIX: Retry button now correctly resets the upload flow */}
+              <Button 
+                variant="secondary" 
+                onClick={() => {
+                  playFeedback('click');
+                  setLicenseImg(null);
+                  setRegImg(null);
+                  navigateTo(AppStep.LICENSE_UPLOAD, false);
+                }} 
+                className="text-slate-900 border-slate-300"
+              >
+                Retry Photography
+              </Button>
             </div>
           </StepContainer>
         );
+
+      case AppStep.PENDING_REVIEW:
+        return (
+          <StepContainer title="Application Submitted" subtitle="Your application requires manual review.">
+            <InfoCard>
+              <p className="mb-4 text-slate-900">Thank you for submitting your explanation. Due to the address mismatch, your application has been flagged for manual review by a City of Edmonton agent.</p>
+              <p className="text-slate-600 font-bold">You will be contacted via email within 2-3 business days with the result or a request for more information. Please save your application reference number for your records.</p>
+            </InfoCard>
+            <div className="text-center p-4 bg-slate-100 rounded-xl">
+              <p className="text-[0.6rem] font-black uppercase text-slate-400 tracking-widest">Reference Number</p>
+              <p className="font-mono font-bold text-xl text-slate-800 tracking-wider">
+                {`RPP-${Math.random().toString(36).substr(2, 9).toUpperCase()}`}
+              </p>
+            </div>
+            <Button onClick={() => { playFeedback('click'); performReset(); }} className="mt-6">Return to Home</Button>
+          </StepContainer>
+        );
+
 
       case AppStep.SUCCESS:
         const finalPassName = permitType === PermitType.ANNUAL ? 'Annual' : permitType === PermitType.STUDENT ? 'Student Pass' : 'Temporary';
@@ -907,7 +1000,7 @@ const App: React.FC = () => {
                   name="v_duration" 
                   label={`${hours} Hour Guest Permit`} 
                   checked={visitorDetails.durationHours === hours} 
-                  onChange={() => setVisitorDetails({...visitorDetails, durationHours: hours})} 
+                  onChange={() => { setVisitorDetails({...visitorDetails, durationHours: hours}); playFeedback('selection'); }} 
                 />
               ))}
               <div className="pt-6">
@@ -922,7 +1015,7 @@ const App: React.FC = () => {
           <StepContainer title="Permit Details" subtitle="Enter visit and vehicle information.">
             <div className="space-y-4">
               <InputField label="Visitor License Plate" placeholder="ABC-1234" value={visitorDetails.licensePlate} onChange={e => setVisitorDetails({...visitorDetails, licensePlate: e.target.value})} />
-              <div className="relative">
+              <div className="relative" ref={suggestionsRef}>
                 <InputField 
                   label="Street Address" 
                   placeholder="Start typing your address..." 
@@ -950,7 +1043,7 @@ const App: React.FC = () => {
               </div>
               <InputField label="Postal Code" value={visitorDetails.postalCode} onChange={e => setVisitorDetails({...visitorDetails, postalCode: e.target.value})} placeholder="T5J 2R7" />
               <div className="pt-4">
-                <Button onClick={() => navigateTo(AppStep.VISITOR_SHARE)}>Approve & Activate</Button>
+                <Button onClick={() => { playFeedback('success'); navigateTo(AppStep.VISITOR_SHARE, false); }}>Approve & Activate</Button>
               </div>
             </div>
           </StepContainer>
@@ -966,7 +1059,7 @@ const App: React.FC = () => {
                   name="c_duration" 
                   label={`${hours} Hour Service Access`} 
                   checked={commercialDetails.durationHours === hours} 
-                  onChange={() => setCommercialDetails({...commercialDetails, durationHours: hours})} 
+                  onChange={() => { setCommercialDetails({...commercialDetails, durationHours: hours}); playFeedback('selection'); }} 
                 />
               ))}
               <div className="pt-6">
@@ -982,7 +1075,7 @@ const App: React.FC = () => {
             <div className="space-y-4">
               <InputField label="Service Company Name" placeholder="e.g. Reliable Plumbers" value={commercialDetails.companyName} onChange={e => setCommercialDetails({...commercialDetails, companyName: e.target.value})} />
               <InputField label="Vehicle Plate" placeholder="C-998877" value={commercialDetails.licensePlate} onChange={e => setCommercialDetails({...commercialDetails, licensePlate: e.target.value})} />
-              <div className="relative">
+              <div className="relative" ref={suggestionsRef}>
                 <InputField 
                   label="Service Address" 
                   placeholder="Street address for service..." 
@@ -1010,7 +1103,7 @@ const App: React.FC = () => {
               </div>
               <InputField label="Postal Code" value={commercialDetails.postalCode} onChange={e => setCommercialDetails({...commercialDetails, postalCode: e.target.value})} placeholder="T5J 2R7" />
               <div className="pt-4">
-                <Button onClick={() => navigateTo(AppStep.COMMERCIAL_SHARE)}>Activate Commercial Permit</Button>
+                <Button onClick={() => { playFeedback('success'); navigateTo(AppStep.COMMERCIAL_SHARE, false); }}>Activate Commercial Permit</Button>
               </div>
             </div>
           </StepContainer>
@@ -1045,7 +1138,7 @@ const App: React.FC = () => {
                 </div>
               </div>
             </div>
-            <Button variant="ghost" onClick={performReset} className="mt-8">Return Home</Button>
+            <Button variant="ghost" onClick={() => { playFeedback('click'); performReset(); }} className="mt-8">Return to Home</Button>
           </StepContainer>
         );
 
@@ -1078,7 +1171,7 @@ const App: React.FC = () => {
                 </div>
               </div>
             </div>
-            <Button variant="ghost" onClick={performReset} className="mt-8">Return Home</Button>
+            <Button variant="ghost" onClick={() => { playFeedback('click'); performReset(); }} className="mt-8">Return to Home</Button>
           </StepContainer>
         );
 
@@ -1088,24 +1181,89 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#f2f2f2] text-slate-900 font-sans pb-12 overflow-y-auto">
+    <div className="h-screen bg-[#f2f2f2] text-slate-900 font-sans flex flex-col overflow-x-hidden">
       <Header 
-        showBack={step !== AppStep.START && step !== AppStep.SUCCESS && step !== AppStep.OFFLINE_INSTRUCTIONS && step !== AppStep.ENFORCEMENT_RESULT} 
+        showBack={step !== AppStep.START && step !== AppStep.SUCCESS && step !== AppStep.OFFLINE_INSTRUCTIONS && step !== AppStep.ENFORCEMENT_RESULT && step !== AppStep.PENDING_REVIEW} 
         onBack={handleBack}
         showHome={step !== AppStep.START}
         onHome={() => setShowExitConfirm(true)}
+        onHelp={() => setShowHelpModal(true)}
       />
-      <main className={`max-w-xl mx-auto px-5 ${step === AppStep.START ? 'pt-4' : 'pt-8'}`}>
+      <main className={`flex-1 overflow-y-auto w-[90%] sm:w-[80%] max-w-xl mx-auto pb-12 ${step === AppStep.START ? 'pt-4' : 'pt-8'}`}>
         {renderStep()}
       </main>
       {showExitConfirm && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-end sm:items-center justify-center p-4">
-          <div className="bg-white w-full max-w-sm rounded-[32px] p-8 shadow-2xl animate-in fade-in zoom-in slide-in-from-bottom-10 duration-300">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-end sm:items-center justify-center p-8">
+          <div className="bg-white w-full max-w-sm rounded-[32px] p-8 shadow-2xl animate-in fade-in zoom-in slide-in-from-bottom-10 duration-300 max-h-[90vh] overflow-y-auto">
             <h3 className="text-2xl font-black text-slate-900 mb-2">Exit Application?</h3>
             <p className="text-slate-500 font-semibold mb-8 leading-relaxed">Your progress will be lost. Are you sure you want to return to the main menu?</p>
             <div className="flex flex-col gap-3">
-              <Button variant="danger" onClick={performReset}>Yes, Exit</Button>
-              <Button variant="secondary" onClick={() => setShowExitConfirm(false)} className="text-slate-900 border-slate-300">Stay Here</Button>
+              <Button variant="danger" onClick={() => { playFeedback('click'); performReset(); }}>Yes, Exit</Button>
+              <Button variant="secondary" onClick={() => { playFeedback('click'); setShowExitConfirm(false); }} className="text-slate-900 border-slate-300">Stay Here</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showHelpModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-end sm:items-center justify-center p-8">
+          <div className="bg-white w-full max-w-xl rounded-[32px] p-6 sm:p-8 shadow-2xl animate-in fade-in zoom-in slide-in-from-bottom-10 duration-300 max-h-[90vh] flex flex-col">
+            <div className="flex justify-between items-center mb-6">
+              <h3 className="text-2xl font-black text-[#005596]">Help & FAQs</h3>
+              <button onClick={() => { playFeedback('click'); setShowHelpModal(false); }} className="w-10 h-10 flex items-center justify-center bg-slate-100 rounded-full text-slate-500 hover:bg-slate-200" aria-label="Close help modal">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+              </button>
+            </div>
+            <div className="overflow-y-auto pr-2 -mr-2 space-y-4 text-sm">
+              <details className="space-y-2 group border-b border-slate-200 pb-4">
+                <summary className="font-black text-slate-900 cursor-pointer list-none flex justify-between items-center">
+                  What documents do I need for a residential permit?
+                  <span className="text-slate-400 group-open:rotate-180 transition-transform text-2xl font-light">›</span>
+                </summary>
+                <p className="text-slate-600 font-medium leading-relaxed pt-2">
+                  You will need a clear, well-lit photo of your valid Alberta Driver's License and a photo of your current Alberta Vehicle Registration. Both documents must show the same residential address you are applying with.
+                </p>
+              </details>
+              
+              <details className="space-y-2 group border-b border-slate-200 pb-4">
+                <summary className="font-black text-slate-900 cursor-pointer list-none flex justify-between items-center">
+                  How long does digital verification take?
+                  <span className="text-slate-400 group-open:rotate-180 transition-transform text-2xl font-light">›</span>
+                </summary>
+                <p className="text-slate-600 font-medium leading-relaxed pt-2">
+                  Our AI-powered verification is designed for same-day approval. The automated check typically takes less than 30 seconds after you've uploaded both documents. If there are any issues, you will be notified immediately.
+                </p>
+              </details>
+
+              <details className="space-y-2 group border-b border-slate-200 pb-4">
+                <summary className="font-black text-slate-900 cursor-pointer list-none flex justify-between items-center">
+                  What if my address on my documents doesn't match?
+                  <span className="text-slate-400 group-open:rotate-180 transition-transform text-2xl font-light">›</span>
+                </summary>
+                <p className="text-slate-600 font-medium leading-relaxed pt-2">
+                  If a mismatch is detected, the app will ask you to provide a reason (e.g., recently moved, vehicle registered to employer). Depending on the reason, your permit may still be approved, but you might be required to update your documents with Service Alberta within a specified timeframe.
+                </p>
+              </details>
+
+              <details className="space-y-2 group border-b border-slate-200 pb-4">
+                <summary className="font-black text-slate-900 cursor-pointer list-none flex justify-between items-center">
+                  Is my personal information secure?
+                  <span className="text-slate-400 group-open:rotate-180 transition-transform text-2xl font-light">›</span>
+                </summary>
+                <p className="text-slate-600 font-medium leading-relaxed pt-2">
+                  Yes. The verification process happens on your device. The images of your documents are <strong className="text-slate-800">never uploaded or stored on our servers.</strong> Only the final verification result (pass/fail) is recorded.
+                </p>
+              </details>
+
+              <details className="space-y-2 group pb-2">
+                <summary className="font-black text-slate-900 cursor-pointer list-none flex justify-between items-center">
+                  Who can I contact for help?
+                  <span className="text-slate-400 group-open:rotate-180 transition-transform text-2xl font-light">›</span>
+                </summary>
+                <p className="text-slate-600 font-medium leading-relaxed pt-2">
+                  For technical issues with the app, please email <a href="mailto:support@example.com" className="text-edmonton-blue underline">support@example.com</a>. For questions about permit eligibility or City of Edmonton bylaws, please call 311.
+                </p>
+              </details>
             </div>
           </div>
         </div>

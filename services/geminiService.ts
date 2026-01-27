@@ -10,7 +10,7 @@ export async function extractPostalCode(base64Image: string, documentType: 'Driv
   while (attempts <= RETRY_COUNT) {
     try {
       const response = await ai.models.generateContent({
-        model: "gemini-3-pro-preview",
+        model: "gemini-3-flash-preview",
         contents: {
           parts: [
             {
@@ -42,13 +42,18 @@ export async function extractPostalCode(base64Image: string, documentType: 'Driv
       });
 
       const text = response.text;
-      if (!text) throw new Error("Empty response");
+      if (!text) throw new Error("Empty response from AI");
       
-      const result = JSON.parse(text);
-      if (!result.postalCode || result.postalCode === "null") return null;
-      
-      // Clean up string: uppercase, remove spaces/dashes
-      return result.postalCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      try {
+        const result = JSON.parse(text);
+        if (!result.postalCode || result.postalCode === "null") return null;
+        
+        // Clean up string: uppercase, remove spaces/dashes
+        return result.postalCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      } catch (jsonError) {
+        console.error(`Failed to parse JSON response for ${documentType}:`, text);
+        throw new Error("Invalid JSON response from AI");
+      }
     } catch (error) {
       console.error(`OCR Error ${documentType} (Attempt ${attempts}):`, error);
       attempts++;
@@ -64,7 +69,7 @@ export async function extractLicensePlate(base64Image: string): Promise<string |
   
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-3-pro-preview",
+      model: "gemini-3-flash-preview",
       contents: {
         parts: [
           {
@@ -97,8 +102,14 @@ export async function extractLicensePlate(base64Image: string): Promise<string |
 
     const text = response.text;
     if (!text) return null;
-    const result = JSON.parse(text);
-    return result.plate ? result.plate.toUpperCase().replace(/[^A-Z0-9]/g, '') : null;
+
+    try {
+      const result = JSON.parse(text);
+      return result.plate ? result.plate.toUpperCase().replace(/[^A-Z0-9]/g, '') : null;
+    } catch (jsonError) {
+      console.error("Failed to parse JSON response for license plate:", text);
+      return null;
+    }
   } catch (error) {
     console.error("Plate OCR Error:", error);
     return null;
