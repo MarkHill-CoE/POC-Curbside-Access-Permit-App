@@ -32,7 +32,9 @@ export enum AppStep {
   // Enforcement Steps
   ENFORCEMENT_LOGIN,
   ENFORCEMENT_DASHBOARD,
-  ENFORCEMENT_RESULT
+  ENFORCEMENT_RESULT,
+  // New Step
+  SECURITY_OVERVIEW
 }
 
 export enum PermitType {
@@ -110,3 +112,5 @@ export enum LicenseMismatchReason {
   EXPIRED = "My driver's license is expired",
   SUSPENDED = "My driver's license has been suspended"
 }
+
+export type FeedbackType = 'success' | 'error' | 'click' | 'selection';
